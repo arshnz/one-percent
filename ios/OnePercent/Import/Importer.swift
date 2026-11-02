@@ -91,6 +91,10 @@ enum Importer {
                 habit.reminderTime = h.reminderTime
                 habit.reminderEnabled = h.reminderEnabled
                 habit.nightstandRule = h.nightstandRule
+                habit.healthMetric = h.healthMetric
+                habit.healthThreshold = h.healthThreshold
+                habit.healthWorkoutType = h.healthWorkoutType
+                habit.healthDeclined = h.healthDeclined ?? "[]"
                 habit.setbackPlans = h.setbackPlans
                 habit.systemFocusConfirmed = h.systemFocusConfirmed
                 habit.sectionNotes = h.sectionNotes
@@ -126,6 +130,7 @@ enum Importer {
                     log.goldilocks = l.goldilocks
                     log.missReasons = l.missReasons
                     log.missNote = l.missNote
+                    log.source = l.source
                     log.createdAt = l.createdAt
                     s.logs += 1
                 }

@@ -39,6 +39,9 @@ struct RootView: View {
 
 struct MainTabView: View {
     @Environment(AppRouter.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var ctx
+    @Environment(Toasts.self) private var toasts
 
     var body: some View {
         @Bindable var router = router
@@ -66,6 +69,16 @@ struct MainTabView: View {
         .macSidebarTabs()
         .sheet(item: $router.architect) { ArchitectView(seed: $0).environment(router).macSheet(width: 640, height: 760) }
         .sheet(isPresented: $router.showSettings) { SettingsView().macSheet(width: 560, height: 720) }
+        #if os(iOS)
+        // Health-linked habits catch up each time the app comes forward.
+        .onChange(of: scenePhase, initial: true) {
+            guard scenePhase == .active else { return }
+            Task {
+                let ticked = await HealthHabits.run(ctx)
+                if !ticked.isEmpty { toasts.show("Ticked from Apple Health: \(ticked.joined(separator: ", "))", icon: "heart") }
+            }
+        }
+        #endif
     }
 }
 

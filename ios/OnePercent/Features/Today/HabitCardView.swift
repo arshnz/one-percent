@@ -233,6 +233,10 @@ struct HabitCardView: View {
             } else {
                 Text(doneSubtitle).font(.ui(13.5)).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).frame(maxWidth: 270)
             }
+            if item.todayLog?.source == "health" {
+                Label("Ticked from Apple Health", systemImage: "heart.fill")
+                    .font(.ui(12, weight: .medium)).foregroundStyle(Theme.muted).padding(.top, 8)
+            }
 
             if goal > 0 {
                 VStack(spacing: 6) {
@@ -295,6 +299,10 @@ struct HabitCardView: View {
                 Text("Phase \(item.phase?.phaseNumber ?? 1)").font(.ui(12)).foregroundStyle(Theme.faint)
             }
             .padding(.bottom, 12)
+            if let m = h.healthMetric.flatMap(HealthMetric.init(rawValue:)), !breaking {
+                Label(m.rule(h.healthThreshold ?? m.defaultThreshold, workoutType: h.healthWorkoutType), systemImage: "heart")
+                    .font(.ui(12)).foregroundStyle(Theme.faint).padding(.bottom, 10)
+            }
             if checkDue { checkCTA.padding(.bottom, 12) }
 
             if taper { taperPanel } else if yesNo { yesNoPanel } else { holdPanel }

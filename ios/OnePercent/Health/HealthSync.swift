@@ -24,8 +24,12 @@ enum HealthSync {
     }
 
     private static var readTypes: Set<HKObjectType> {
-        var s: Set<HKObjectType> = [HKCategoryType(.sleepAnalysis), HKWorkoutType.workoutType()]
-        for q: HKQuantityTypeIdentifier in [.restingHeartRate, .heartRateVariabilitySDNN, .stepCount, .appleExerciseTime, .respiratoryRate, .heartRate] {
+        // Mindful sessions, stand hours, water, energy and weight are for
+        // Health-linked habits (HealthHabits).
+        var s: Set<HKObjectType> = [HKCategoryType(.sleepAnalysis), HKWorkoutType.workoutType(),
+                                    HKCategoryType(.mindfulSession), HKCategoryType(.appleStandHour)]
+        for q: HKQuantityTypeIdentifier in [.restingHeartRate, .heartRateVariabilitySDNN, .stepCount, .appleExerciseTime, .respiratoryRate, .heartRate,
+                                            .dietaryWater, .activeEnergyBurned, .bodyMass] {
             s.insert(HKQuantityType(q))
         }
         return s
@@ -105,7 +109,7 @@ enum HealthSync {
 
     // MARK: Queries
 
-    private static func daily(_ id: HKQuantityTypeIdentifier, _ option: HKStatisticsOptions, _ unit: HKUnit,
+    static func daily(_ id: HKQuantityTypeIdentifier, _ option: HKStatisticsOptions, _ unit: HKUnit,
                               _ start: Date, _ end: Date, _ cal: Calendar) async throws -> [String: Double] {
         let type = HKQuantityType(id)
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
@@ -140,7 +144,7 @@ enum HealthSync {
     }
 
     /// Sleep is credited to the morning it ends on — the date Garmin used.
-    private static func sleepNights(from start: Date, to end: Date, tz: String) async throws -> [String: Night] {
+    static func sleepNights(from start: Date, to end: Date, tz: String) async throws -> [String: Night] {
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.categorySample(type: HKCategoryType(.sleepAnalysis), predicate: HKQuery.predicateForSamples(withStart: start, end: end))],
             sortDescriptors: [SortDescriptor(\.startDate)]
@@ -172,7 +176,7 @@ enum HealthSync {
         return nights.filter { $0.value.asleep > 0 }
     }
 
-    private static func workoutsBetween(_ start: Date, _ end: Date) async throws -> [HKWorkout] {
+    static func workoutsBetween(_ start: Date, _ end: Date) async throws -> [HKWorkout] {
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.workout(HKQuery.predicateForSamples(withStart: start, end: end))],
             sortDescriptors: [SortDescriptor(\.startDate)]

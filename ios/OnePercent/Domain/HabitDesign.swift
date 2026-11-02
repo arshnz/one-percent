@@ -42,6 +42,11 @@ struct HabitDraft: Equatable {
     var dailyLimit = 2
     var reminderTime = ""
     var reminderEnabled = true
+    /// A HealthMetric raw value; "" = no Apple Health link.
+    var healthMetric = ""
+    var healthThreshold: Double = 0
+    /// "" = any workout.
+    var healthWorkoutType = ""
     var nightstandRule = ""
     var systemFocusConfirmed = false
     var scheduleType = "days"
@@ -60,6 +65,9 @@ struct HabitDraft: Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.title == b.title && a.kind == b.kind && a.goal === b.goal && a.extraPhases == b.extraPhases && a.setbacks == b.setbacks
             && a.failSafeAction == b.failSafeAction && a.targetText == b.targetText && a.days == b.days && a.scheduleType == b.scheduleType
+            // SwiftUI skips redrawing on "equal" state, so a field the editor
+            // shows only through a custom Binding has to be compared here.
+            && a.healthMetric == b.healthMetric && a.healthThreshold == b.healthThreshold && a.healthWorkoutType == b.healthWorkoutType
     }
 
     init() {}
@@ -91,6 +99,9 @@ struct HabitDraft: Equatable {
         dailyLimit = phase?.dailyLimit ?? 2
         reminderTime = h.reminderTime ?? ""
         reminderEnabled = h.reminderEnabled
+        healthMetric = h.healthMetric ?? ""
+        healthThreshold = h.healthThreshold ?? HealthMetric(rawValue: healthMetric)?.defaultThreshold ?? 0
+        healthWorkoutType = h.healthWorkoutType ?? ""
         nightstandRule = h.nightstandRule ?? ""
         systemFocusConfirmed = h.systemFocusConfirmed
         scheduleType = h.scheduleType == "weekly" ? "weekly" : "days"
@@ -199,6 +210,11 @@ enum HabitDesign {
         let (on, time) = reminder(d)
         h.reminderEnabled = on
         h.reminderTime = time
+        // Health can only tick a "did it" habit, never a clean day.
+        let metric = breaking ? nil : HealthMetric(rawValue: d.healthMetric)
+        h.healthMetric = metric?.rawValue
+        h.healthThreshold = metric.map { $0.hasThreshold ? min(max(d.healthThreshold, $0.range.lowerBound), $0.range.upperBound) : 1 }
+        h.healthWorkoutType = metric == .workout ? d.healthWorkoutType.nonEmpty : nil
         h.nightstandRule = clean(d.nightstandRule)
         h.setbackPlans = JSONText.encode(Array(cleanSetbacks(d.setbacks).prefix(3)))
         h.systemFocusConfirmed = d.systemFocusConfirmed

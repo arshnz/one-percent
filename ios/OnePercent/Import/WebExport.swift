@@ -60,6 +60,11 @@ struct WebExport: Decodable {
         let reminderTime: String?
         let reminderEnabled: Bool
         let nightstandRule: String?
+        /// iOS-only additions; absent in a web export.
+        let healthMetric: String?
+        let healthThreshold: Double?
+        let healthWorkoutType: String?
+        let healthDeclined: String?
         let setbackPlans: String
         let systemFocusConfirmed: Bool
         let sectionNotes: String
@@ -91,6 +96,7 @@ struct WebExport: Decodable {
         let goldilocks: String?
         let missReasons: String
         let missNote: String?
+        let source: String?
         let createdAt: Date
     }
 

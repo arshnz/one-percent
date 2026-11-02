@@ -97,6 +97,16 @@ import SwiftData
     var timesPerWeek: Int?
     var reminderTime: String?
     var reminderEnabled: Bool = true
+    /// Apple Health auto-tick (see HealthLink): a HealthMetric raw value, or nil
+    /// for a habit that's only ever logged by hand.
+    var healthMetric: String?
+    /// The day's reading at or above this ticks the habit, in the metric's unit.
+    var healthThreshold: Double?
+    /// Workout links only: a BodyActivity type name ("yoga"), nil = any workout.
+    var healthWorkoutType: String?
+    /// JSON array of dates whose auto-tick the person undid, so Health doesn't
+    /// put them back on the next read.
+    var healthDeclined: String = "[]"
     var nightstandRule: String?
     /// JSON array of { obstacle, plan }.
     var setbackPlans: String = "[]"
@@ -171,6 +181,8 @@ import SwiftData
     /// JSON array of reason keys.
     var missReasons: String = "[]"
     var missNote: String?
+    /// "health" when Apple Health ticked it; nil when logged by hand.
+    var source: String?
     var createdAt: Date = Date()
 
     init(date: String, status: String) {

@@ -47,7 +47,7 @@ targets:
     info:
       path: OnePercent/Info.plist
       properties:
-        NSHealthShareUsageDescription: One Percent reads your sleep, heart rate, HRV, steps and workouts to show what your body recorded, and to test whether your habits show up in it. It never writes to Health.
+        NSHealthShareUsageDescription: One Percent reads your sleep, heart rate, HRV, steps and workouts to show what your body recorded, and to test whether your habits show up in it. Habits you link to Health (mindful minutes, steps, water and the like) tick themselves when the day’s reading meets your line. It never writes to Health.
         # Flip to true once Apple grants the Private Cloud Compute entitlement
         # and it's added to the target — until then the on-device model answers.
         OPUsePrivateCloudCompute: false

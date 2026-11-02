@@ -302,6 +302,12 @@ struct ArchitectView: View {
                         .font(.ui(12)).foregroundStyle(Theme.faint)
                 }
             }
+            #if os(iOS)
+            if !breaking && HealthSync.isAvailable {
+                Divider()
+                healthLink
+            }
+            #endif
             Divider()
             Toggle(isOn: $d.reminderEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -323,6 +329,46 @@ struct ArchitectView: View {
             }
         }
     }
+
+    #if os(iOS)
+    /// Link the habit to something Apple Health records, so it ticks itself.
+    private var healthLink: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Tick it from Apple Health").font(.ui(12, weight: .medium)).foregroundStyle(Theme.ink2)
+            Picker("Apple Health", selection: Binding(get: { d.healthMetric }, set: { new in
+                d.healthMetric = new
+                d.healthWorkoutType = ""
+                guard let m = HealthMetric(rawValue: new) else { return }
+                d.healthThreshold = m.defaultThreshold
+                // iOS only asks about types it hasn't asked about before.
+                Task { try? await HealthSync.requestAccess() }
+            })) {
+                Text("Off — I’ll log it myself").tag("")
+                ForEach(HealthMetric.allCases) { Label($0.label, systemImage: $0.icon).tag($0.rawValue) }
+            }
+            .pickerStyle(.menu)
+            if let m = HealthMetric(rawValue: d.healthMetric) {
+                if m == .workout {
+                    Picker("Workout type", selection: $d.healthWorkoutType) {
+                        Text("Any workout").tag("")
+                        ForEach(HealthMetric.workoutTypes, id: \.key) { Text($0.label).tag($0.key) }
+                    }
+                    .pickerStyle(.menu)
+                }
+                if m.hasThreshold {
+                    Stepper(value: $d.healthThreshold, in: m.range, step: m.step) {
+                        Text(m.format(d.healthThreshold)).font(.ui(14, weight: .medium))
+                    }
+                }
+                Text("\(m.rule(d.healthThreshold, workoutType: d.healthWorkoutType.nonEmpty)). If Health has nothing, the day stays open for you to log — it never counts as a miss.")
+                    .font(.ui(12)).foregroundStyle(Theme.faint)
+            } else {
+                Text("For habits Health already records, like meditation, steps, workouts or sleep.")
+                    .font(.ui(12)).foregroundStyle(Theme.faint)
+            }
+        }
+    }
+    #endif
 
     private var cravingStage: some View {
         LoopStage(step: 2, title: "Craving", law: breaking ? "Make it unattractive" : "Make it attractive",
@@ -545,6 +591,10 @@ struct ArchitectView: View {
                 try HabitDesign.create(d, ctx: ctx)
                 toasts.show("Habit engineered. Time to vote.", icon: "hammer")
             }
+            #if os(iOS)
+            // A new link ticks the week's qualifying days straight away.
+            if !d.healthMetric.isEmpty { Task { await HealthHabits.run(ctx) } }
+            #endif
             dismiss()
         } catch {
             toasts.error(error.localizedDescription)

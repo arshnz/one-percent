@@ -91,7 +91,7 @@ enum DailyLoop {
     static func vote(
         _ h: Habit, status: String? = nil, quantity: Int? = nil, goldilocks: String? = nil,
         date: String? = nil, missReasons: [String]? = nil, missNote: String?? = nil,
-        today: String, now: Date = Date(), ctx: ModelContext
+        source: String? = nil, today: String, now: Date = Date(), ctx: ModelContext
     ) throws -> VoteResult {
         let day = date ?? today
         if date != nil && !inEditWindow(day, today: today) { throw LoopError.outsideWindow }
@@ -108,8 +108,12 @@ enum DailyLoop {
         let finalStatus = resolved ?? "target"
 
         let entry: HabitLog
+        // A Goldilocks rating on a Health tick keeps it Health's; changing the
+        // status by hand makes it the person's.
+        var keptSource: String?
         if let existing = log(on: h, date: day) {
             entry = existing
+            if existing.status == finalStatus { keptSource = existing.source }
             entry.status = finalStatus
         } else {
             entry = HabitLog(date: day, status: finalStatus)
@@ -122,6 +126,7 @@ enum DailyLoop {
         entry.quantity = quantity
         entry.goldilocks = goldilocks
         entry.phase = phase
+        entry.source = source ?? keptSource
         if let missReasons { entry.missReasons = JSONText.encode(missReasons) }
         if let missNote { entry.missNote = missNote }
 
@@ -164,6 +169,9 @@ enum DailyLoop {
     static func clear(_ h: Habit, date: String, today: String, ctx: ModelContext) throws {
         guard inEditWindow(date, today: today), let entry = log(on: h, date: date) else { return }
         let phase = entry.phase
+        if entry.source == "health" {
+            h.healthDeclined = JSONText.encode(Array(Set(JSONText.strings(h.healthDeclined) + [date])).sorted())
+        }
         ctx.delete(entry)
         if let phase, phase.status == "ready" {
             let after = (phase.logs ?? []).filter { $0 !== entry && $0.isSuccess }.count

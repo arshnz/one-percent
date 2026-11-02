@@ -37,6 +37,8 @@ enum Exporter {
                 "failSafeAction": h.failSafeAction, "celebration": n(h.celebration), "temptationBundle": n(h.temptationBundle),
                 "scheduleType": h.scheduleType, "scheduleDays": h.scheduleDays, "timesPerWeek": n(h.timesPerWeek),
                 "reminderTime": n(h.reminderTime), "reminderEnabled": h.reminderEnabled, "nightstandRule": n(h.nightstandRule),
+                "healthMetric": n(h.healthMetric), "healthThreshold": n(h.healthThreshold), "healthWorkoutType": n(h.healthWorkoutType),
+                "healthDeclined": h.healthDeclined,
                 "setbackPlans": h.setbackPlans, "systemFocusConfirmed": h.systemFocusConfirmed, "sectionNotes": h.sectionNotes,
                 "pausedAt": d(h.pausedAt), "archivedAt": d(h.archivedAt), "createdAt": d(h.createdAt), "updatedAt": d(h.updatedAt),
                 "phases": h.sortedPhases.map { p -> [String: Any] in
@@ -46,7 +48,7 @@ enum Exporter {
                 },
                 "logs": (h.logs ?? []).sorted { $0.date < $1.date }.map { l -> [String: Any] in
                     ["id": l.uid, "phaseId": n(l.phase?.uid), "date": l.date, "status": l.status, "quantity": n(l.quantity),
-                     "goldilocks": n(l.goldilocks), "missReasons": l.missReasons, "missNote": n(l.missNote), "createdAt": d(l.createdAt)]
+                     "goldilocks": n(l.goldilocks), "missReasons": l.missReasons, "missNote": n(l.missNote), "source": n(l.source), "createdAt": d(l.createdAt)]
                 },
                 "checks": (h.checks ?? []).compactMap { c -> [String: Any]? in
                     guard let phase = c.phase else { return nil }
