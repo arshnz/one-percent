@@ -36,6 +36,9 @@ struct HabitCardView: View {
     @State private var confetti = 0
     @State private var voteTick = 0
     @State private var confirmPause = false
+    /// JSON, habit uid → the day its "never miss twice" banner was waved off.
+    /// On this device only; it lasts the rest of that day.
+    @AppStorage("never-miss-twice-dismissed") private var bannerDismissals = "{}"
 
     private static let holdSeconds = 1.3
 
@@ -62,7 +65,15 @@ struct HabitCardView: View {
 
     /// A weekly habit with reps still to give is open, not off.
     private var isGrayedOut: Bool { wp.map { $0.remaining == 0 && !done } ?? (!isRequiredToday && !done) }
-    private var danger: Bool { isRequiredToday && !done && item.wasPreviousMissed }
+    private var danger: Bool { isRequiredToday && !done && item.wasPreviousMissed && !bannerDismissed }
+    private var bannerDismissed: Bool { JSONText.decode([String: String].self, bannerDismissals, default: [:])[h.uid] == today }
+
+    private func dismissBanner() {
+        // Only today's entries are worth keeping.
+        var m = JSONText.decode([String: String].self, bannerDismissals, default: [:]).filter { $0.value == today }
+        m[h.uid] = today
+        withAnimation(.easeOut(duration: 0.25)) { bannerDismissals = JSONText.encode(m) }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -93,6 +104,14 @@ struct HabitCardView: View {
     private var neverMissTwice: some View {
         VStack(spacing: 6) {
             Eyebrow("Never miss twice", color: Theme.red).frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) {
+                    Button { dismissBanner() } label: {
+                        Image(systemName: "xmark").font(.ui(11, weight: .semibold)).foregroundStyle(Theme.red.opacity(0.7))
+                            .frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss for today")
+                }
             let plans = h.setbackPlanList.filter { !$0.obstacle.isEmpty && !$0.plan.isEmpty }
             if plans.isEmpty {
                 if let onEdit {
@@ -440,7 +459,11 @@ struct HabitCardView: View {
                 title: date == today ? "What got in the way?" : "What got in the way \(DateText.weekday(date))?",
                 chips: MissReasons.chips(setbackPlans: h.setbackPlans),
                 onSave: { reasons, note in saveReason(date, reasons, note) },
-                onClose: { sheet = nil }
+                onClose: {
+                    sheet = nil
+                    // Skipping yesterday's question is dealing with it, so the banner goes too.
+                    if date == item.previousMissDate { dismissBanner() }
+                }
             )
         case .edit(let date):
             let log = DailyLoop.log(on: h, date: date)
@@ -554,6 +577,7 @@ struct HabitCardView: View {
     private func saveReason(_ date: String, _ reasons: [String], _ note: String) {
         write { try DailyLoop.recordReason(h, date: date, reasons: reasons, note: note.nonEmpty, today: today, ctx: ctx) }
         sheet = nil
+        if date == item.previousMissDate { dismissBanner() }
         toasts.show("Noted. That’s useful data, not a verdict.", icon: "note.text")
     }
 
