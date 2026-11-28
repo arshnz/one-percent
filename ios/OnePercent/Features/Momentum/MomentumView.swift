@@ -2,13 +2,14 @@ import SwiftUI
 import SwiftData
 import Charts
 
-// Momentum — a port of client/src/pages/Momentum.tsx. Who you're becoming.
+// Momentum — simple stats and habit heatmaps on the surface; deep dives
+// (habit detail, compound curve, AI insights, check-in history) one tap away.
 struct MomentumView: View {
     var onEditHabit: ((Habit) -> Void)?
     var onAddHabit: (() -> Void)?
     /// Extra content per habit (the habit-effect card arrives with Body).
     var habitFooter: ((Habit) -> AnyView)?
-    /// Rendered under "What you've measured" (the wearable panel).
+    /// Rendered inside the Compound Curve / Measured deep dive (used on Mac).
     var measuredExtra: AnyView?
     /// The cached "What the data says" card (it refreshes via the AI layer).
     var insights: AnyView?
@@ -16,6 +17,10 @@ struct MomentumView: View {
     var bodyView: (() -> AnyView)?
 
     private enum Section { case habits, body }
+    private enum DeepDive: String, Identifiable {
+        case curve, insights, checkIns
+        var id: String { rawValue }
+    }
 
     @Query(sort: \Habit.createdAt) private var habits: [Habit]
     @Query private var logs: [HabitLog]
@@ -24,10 +29,22 @@ struct MomentumView: View {
     @Query private var profiles: [Profile]
     @Environment(\.scenePhase) private var scenePhase
     @State private var now = Date()
-    @State private var showDetails = false
     @State private var data: MomentumData?
     @State private var section: Section = .habits
+    @State private var deepDive: DeepDive?
+    @State private var selectedHabitUid: HabitSelection?
+    #if os(macOS)
+    @State private var rangeDays = 182
+    #else
+    @State private var rangeDays = 91
+    #endif
 
+    private struct HabitSelection: Identifiable {
+        let uid: String
+        var id: String { uid }
+    }
+
+    private static let ranges = [("30d", 30), ("3m", 91), ("6m", 182), ("1y", 365)]
     private var tz: String { profiles.first?.timezone ?? TimeZone.current.identifier }
 
     /// Changes whenever anything Momentum reads changes — a year of grids is
@@ -47,7 +64,7 @@ struct MomentumView: View {
         VStack(spacing: 0) {
             #if os(iOS)
             if bodyView != nil {
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: 10) {
                     Text(section == .habits ? "Momentum" : "Body")
                         .font(.ui(26, weight: .bold))
                         .tracking(-0.5)
@@ -59,9 +76,10 @@ struct MomentumView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 156)
+                    .frame(width: 148)
+                    if section == .habits { moreMenu }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 14)
                 .padding(.top, 10)
                 .padding(.bottom, 8)
                 .background(Theme.bg)
@@ -72,131 +90,186 @@ struct MomentumView: View {
             } else {
                 NavigationStack {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            if bodyView == nil { header.phoneOnly() }
+                        VStack(alignment: .leading, spacing: 16) {
                             if let data { content(data) } else { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, bodyView != nil ? 4 : 0)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 6)
                         .padding(.bottom, 32)
                     }
                     .background(Theme.bg)
                     .refreshable { now = Date() }
                     .hidePhoneNavBar()
+                    #if os(macOS)
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) { moreMenu }
+                    }
+                    #endif
                 }
             }
         }
         .background(Theme.bg)
         .onChange(of: scenePhase) { if scenePhase == .active { now = Date() } }
         .task(id: inputs) { data = Momentum.compute(habits: habits, checkIns: checkIns, now: now, tz: tz) }
+        .sheet(item: $deepDive) { sheet in deepDiveView(sheet).macSheet(width: 640, height: 700) }
+        .sheet(item: $selectedHabitUid) { sel in
+            if let t = data?.trajectory.first(where: { $0.habit.uid == sel.uid }) {
+                HabitMomentumSheet(
+                    t: t,
+                    onEdit: onEditHabit,
+                    footer: habitFooter?(t.habit)
+                )
+                .macSheet(width: 600, height: 680)
+            }
+        }
     }
+
+    // MARK: Main Surface (Simple Stats + Heatmaps)
 
     @ViewBuilder private func content(_ data: MomentumData) -> some View {
-                    if data.habitCount == 0 {
-                        empty
-                    } else {
-                        #if os(macOS)
-                        // A dashboard: the window is wide, so use it.
-                        CompoundCurveCard(data: data)
-                        HStack(alignment: .top, spacing: 16) {
-                            Group { if let insights { insights } else { InsightsCardView(profile: profiles.first) } }
-                                .frame(maxWidth: .infinity)
-                            VStack(alignment: .leading, spacing: 16) {
-                                primaryStats(data)
-                                details(data)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        habitByHabit(data)
-                        HStack(alignment: .top, spacing: 16) {
-                            MeasuredSeriesView(data: data, extra: measuredExtra).frame(maxWidth: .infinity)
-                            CheckInHistoryView(checkIns: Array(checkIns.prefix(20))).frame(maxWidth: .infinity)
-                        }
-                        #else
-                        CompoundCurveCard(data: data)
-                        if let insights { insights } else { InsightsCardView(profile: profiles.first) }
-                        primaryStats(data)
-                        details(data)
-                        habitByHabit(data)
-                        MeasuredSeriesView(data: data, extra: measuredExtra)
-                        CheckInHistoryView(checkIns: Array(checkIns.prefix(20)))
-                        #endif
+        if data.habitCount == 0 {
+            empty
+        } else {
+            statStrip(data)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center) {
+                    Eyebrow("Heatmaps", color: Theme.ink2)
+                    Spacer()
+                    Picker("Range", selection: $rangeDays) {
+                        ForEach(Self.ranges, id: \.1) { Text($0.0).tag($0.1) }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 196)
+                }
+                .padding(.horizontal, 2)
+
+                GridLegend()
+                    .padding(.horizontal, 2)
+
+                #if os(macOS)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
+                    ForEach(data.trajectory) { t in
+                        CompactHeatmapCard(t: t, rangeDays: rangeDays) {
+                            selectedHabitUid = HabitSelection(uid: t.habit.uid)
+                        }
+                    }
+                }
+                #else
+                VStack(spacing: 12) {
+                    ForEach(data.trajectory) { t in
+                        CompactHeatmapCard(t: t, rangeDays: rangeDays) {
+                            selectedHabitUid = HabitSelection(uid: t.habit.uid)
+                        }
+                    }
+                }
+                #endif
+            }
+        }
     }
 
-    private var header: some View {
+    private func statStrip(_ d: MomentumData) -> some View {
+        let multiplier = Compound.progressSeries(d.curveHabits).actual.last?.value ?? 1
+        return HStack(spacing: 10) {
+            statTile("Showing up", value: "\(d.consistency.rhythm)%")
+            statTile("Votes", value: "\(d.totalVotes)")
+            Button { deepDive = .curve } label: {
+                statTile("Compound", value: Compound.format(multiplier), accent: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Double-tap to open compound curve")
+        }
+    }
+
+    private func statTile(_ label: String, value: String, accent: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: "chart.bar").font(.ui(12))
-                Eyebrow("Momentum")
-            }
-            .foregroundStyle(Theme.faint)
-            Text("Who you’re becoming").font(.ui(26, weight: .semibold)).tracking(-0.5).foregroundStyle(Theme.ink)
-            Text("Every rep is a vote. Here’s what they’re compounding into.").font(.ui(14)).foregroundStyle(Theme.ink2)
+            Text(caps(label))
+                .font(.ui(10, weight: .semibold))
+                .capsTracking(1.1)
+                .foregroundStyle(Theme.faint)
+                .lineLimit(1)
+            Text(value)
+                .font(.ui(24, weight: .bold))
+                .monospacedDigit()
+                .tracking(-0.5)
+                .foregroundStyle(accent ? Theme.accent : Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
-        .padding(.top, 12)
-    }
-
-    private var empty: some View {
-        VStack(spacing: 8) {
-            Text("No votes cast yet").font(.serif(18)).foregroundStyle(Theme.ink)
-            Text("Engineer a habit and start casting votes — your curve starts climbing from the first rep.")
-                .font(.ui(14)).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
-            if let onAddHabit {
-                Button("Open the Architect", action: onAddHabit).buttonStyle(PrimaryButtonStyle()).padding(.top, 12)
-            }
-        }
-        .padding(32)
-        .frame(maxWidth: .infinity)
-        .card()
-    }
-
-    private func primaryStats(_ d: MomentumData) -> some View {
-        HStack(spacing: 12) {
-            bigStat("Total identity votes", icon: "checkmark.seal", value: "\(d.totalVotes)", unit: nil,
-                    hint: "lifetime reps — each one a vote for who you want to be")
-            bigStat("Showing up", icon: "gauge.with.needle", value: "\(d.consistency.rhythm)", unit: "%",
-                    hint: "how often you’ve shown up lately — recent days count more")
-        }
-    }
-
-    private func bigStat(_ label: String, icon: String, value: String, unit: String?, hint: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.ui(11))
-                Text(caps(label)).font(.ui(10, weight: .semibold)).capsTracking(1).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(Theme.faint)
-            (Text(value) + Text(unit ?? "").font(.ui(20)).foregroundStyle(Theme.faint))
-                .font(.ui(40, weight: .semibold)).tracking(-1).foregroundStyle(Theme.ink)
-            Text(hint).font(.ui(12)).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+        .accessibilityElement(children: .combine)
     }
 
-    private func details(_ d: MomentumData) -> some View {
-        DisclosureGroup(isExpanded: $showDetails) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                smallStat("Showing up", icon: "repeat", value: "\(d.consistency.rhythm)", hint: "lately, weighted recent")
-                smallStat("Same time of day", icon: "clock", value: d.consistency.anchoring.map(String.init) ?? "—",
-                          hint: d.consistency.anchoring == nil ? "building…" : "a steady rhythm")
-                smallStat("Bounce-backs", icon: "shield", value: "\(d.totalRecoveries)", hint: "never missed twice")
-                smallStat("Top obstacle", icon: "cloud.rain", value: d.topObstacle.map { "\($0.reason) ×\($0.count)" } ?? "—",
-                          hint: d.topObstacle == nil ? "nothing recorded yet" : "across all habits, 30 days")
+    private var moreMenu: some View {
+        Menu {
+            Button("Compound curve", systemImage: "chart.line.uptrend.xyaxis") { deepDive = .curve }
+            Button("What the data says", systemImage: "sparkles") { deepDive = .insights }
+            if !checkIns.isEmpty {
+                Button("Check-in history", systemImage: "calendar.badge.checkmark") { deepDive = .checkIns }
             }
-            .padding(.top, 10)
         } label: {
-            Eyebrow(showDetails ? "Hide the details" : "Show the details")
+            #if os(iOS)
+            Image(systemName: "ellipsis")
+                .font(.ui(15, weight: .semibold))
+                .foregroundStyle(Theme.ink2)
+                .frame(width: 36, height: 36)
+                .background(Theme.card, in: Circle())
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+            #else
+            Label("More", systemImage: "ellipsis.circle")
+            #endif
         }
-        .tint(Theme.faint)
+        .accessibilityLabel("More Momentum views")
+    }
+
+    @ViewBuilder private func deepDiveView(_ kind: DeepDive) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let data {
+                        switch kind {
+                        case .curve:
+                            CompoundCurveCard(data: data)
+                            detailStats(data)
+                            MeasuredSeriesView(data: data, extra: bodyView == nil ? measuredExtra : nil)
+                        case .insights:
+                            if let insights { insights } else { InsightsCardView(profile: profiles.first) }
+                        case .checkIns:
+                            CheckInHistoryView(checkIns: Array(checkIns.prefix(20)))
+                        }
+                    }
+                }
+                .padding(16)
+                .padding(.bottom, 24)
+            }
+            .background(Theme.bg)
+            .navigationTitle(kind == .curve ? "Compound curve" : kind == .insights ? "Insights" : "Check-in history")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { deepDive = nil } }
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    private func detailStats(_ d: MomentumData) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            smallStat("Same time of day", icon: "clock", value: d.consistency.anchoring.map { "\($0)%" } ?? "—",
+                      hint: d.consistency.anchoring == nil ? "building…" : "steady rhythm")
+            smallStat("Bounce-backs", icon: "shield", value: "\(d.totalRecoveries)", hint: "never missed twice")
+            smallStat("Top obstacle", icon: "cloud.rain", value: d.topObstacle.map { "\($0.reason) ×\($0.count)" } ?? "—",
+                      hint: d.topObstacle == nil ? "none recorded" : "last 30 days")
+        }
     }
 
     private func smallStat(_ label: String, icon: String, value: String, hint: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Label(caps(label), systemImage: icon).font(.ui(10, weight: .medium)).foregroundStyle(Theme.faint)
-            Text(value).font(.ui(19, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
+            Text(value).font(.ui(18, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
             Text(hint).font(.ui(11.5)).foregroundStyle(Theme.faint)
         }
         .padding(12)
@@ -204,24 +277,129 @@ struct MomentumView: View {
         .card()
     }
 
-    private func habitByHabit(_ d: MomentumData) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Eyebrow("Habit by habit", color: Theme.ink2)
-            GridLegend()
-            #if os(macOS)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 440), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
-                ForEach(d.trajectory) { t in
-                    HabitMomentumCard(t: t, onEdit: onEditHabit, footer: habitFooter?(t.habit))
-                }
+    private var empty: some View {
+        VStack(spacing: 8) {
+            Text("No votes cast yet").font(.serif(18)).foregroundStyle(Theme.ink)
+            Text("Create a habit and cast your first vote — your heatmaps start filling in from day one.")
+                .font(.ui(14)).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
+            if let onAddHabit {
+                Button("New habit", action: onAddHabit).buttonStyle(PrimaryButtonStyle()).padding(.top, 12)
             }
-            #else
-            ForEach(d.trajectory) { t in
-                HabitMomentumCard(t: t, onEdit: onEditHabit, footer: habitFooter?(t.habit))
-            }
-            #endif
         }
+        .padding(28)
+        .frame(maxWidth: .infinity)
+        .card()
     }
 }
+
+// MARK: - Compact Heatmap Card (Main Momentum Surface)
+
+private struct CompactHeatmapCard: View {
+    let t: MomentumData.HabitTrajectory
+    let rangeDays: Int
+    let onTap: () -> Void
+
+    private var voteCount: Int { t.contributions.filter { $0.count > 0 }.count }
+
+    var body: some View {
+        let color = Theme.accent(for: t.habit)
+        let activePhase = t.phases.first { $0.status == "ready" } ?? t.phases.first { $0.status == "active" } ?? t.phases.last
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: onTap) {
+                HStack(alignment: .center, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(color)
+                        .frame(width: 3.5, height: 20)
+                        .accessibilityHidden(true)
+                    Text(TodayState.shortName(t.habit.title))
+                        .font(.serif(16.5))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(t.paused ? "Paused" : "\(t.consistency.rhythm)%")
+                        .font(.ui(12, weight: .semibold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .foregroundStyle(t.paused ? Theme.pausedInk : Theme.ink2)
+                        .background(t.paused ? Theme.pausedBg : Theme.panel, in: Capsule())
+                    Image(systemName: "chevron.right")
+                        .font(.ui(11, weight: .semibold))
+                        .foregroundStyle(Theme.faint)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Double-tap for habit stats and full lifetime heatmap")
+
+            ContributionGridView(cells: t.contributions, externalRangeDays: rangeDays)
+
+            HStack(spacing: 6) {
+                Text("\(voteCount) \(voteCount == 1 ? "vote" : "votes")")
+                if let p = activePhase {
+                    Text("·")
+                    Text("Phase \(p.phaseNumber)")
+                    if p.status == "ready" {
+                        Text("· Check ready").foregroundStyle(Theme.accent).fontWeight(.semibold)
+                    }
+                }
+            }
+            .font(.ui(11.5))
+            .foregroundStyle(Theme.faint)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .card()
+    }
+}
+
+// MARK: - Per-Habit Deep Dive Sheet
+
+private struct HabitMomentumSheet: View {
+    let t: MomentumData.HabitTrajectory
+    let onEdit: ((Habit) -> Void)?
+    let footer: AnyView?
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                HabitMomentumCard(
+                    t: t,
+                    onEdit: onEdit.map { edit in
+                        { h in
+                            dismiss()
+                            edit(h)
+                        }
+                    },
+                    footer: footer
+                )
+                .padding(16)
+                .padding(.bottom, 24)
+            }
+            .background(Theme.bg)
+            .navigationTitle(TodayState.shortName(t.habit.title))
+            .inlineTitle()
+            .toolbar {
+                if let onEdit {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Edit") {
+                            dismiss()
+                            onEdit(t.habit)
+                        }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+}
+
+// MARK: - Full Habit Momentum Card (Used in Deep-Dive Sheet & MacHabitDetail)
 
 struct HabitMomentumCard: View {
     let t: MomentumData.HabitTrajectory
@@ -282,8 +460,6 @@ struct HabitMomentumCard: View {
                                 .padding(.horizontal, 8).padding(.vertical, 3)
                                 .background(Theme.bg, in: Capsule()).overlay(Capsule().stroke(Theme.line))
                         }
-                        // A reason that keeps recurring with no matching if/then
-                        // plan is the next setback plan waiting to be written.
                         if let onEdit, unplanned != nil {
                             Button("Make a plan for this →") { onEdit(t.habit) }
                                 .font(.ui(12, weight: .medium)).foregroundStyle(Theme.gold)

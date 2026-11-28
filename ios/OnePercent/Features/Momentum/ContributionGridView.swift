@@ -5,6 +5,9 @@ import SwiftUI
 // miss, grey for a rest day, an empty square for a miss.
 struct ContributionGridView: View {
     let cells: [MomentumData.Cell]
+    /// When set, the parent owns the range picker so every habit card doesn't
+    /// repeat its own segmented control.
+    var externalRangeDays: Int? = nil
 
     @State private var rangeDays = 30
     @State private var selected: MomentumData.Cell?
@@ -13,21 +16,24 @@ struct ContributionGridView: View {
     private static let ranges = [("7d", 7), ("30d", 30), ("6m", 182), ("1y", 365)]
 
     var body: some View {
+        let activeRange = externalRangeDays ?? rangeDays
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Picker("Range", selection: $rangeDays) {
-                    ForEach(Self.ranges, id: \.1) { Text($0.0).tag($0.1) }
+            if externalRangeDays == nil {
+                HStack {
+                    Picker("Range", selection: $rangeDays) {
+                        ForEach(Self.ranges, id: \.1) { Text($0.0).tag($0.1) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .frame(maxWidth: 220)
+                    Spacer()
+                    Button { expanded = true } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.ui(12))
+                    }
+                    .foregroundStyle(Theme.faint)
+                    .accessibilityLabel("Show full lifetime activity")
                 }
-                .pickerStyle(.segmented).labelsHidden()
-                .frame(maxWidth: 220)
-                Spacer()
-                Button { expanded = true } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.ui(12))
-                }
-                .foregroundStyle(Theme.faint)
-                .accessibilityLabel("Show full lifetime activity")
             }
-            let shown = rangeDays >= cells.count ? cells : Array(cells.suffix(rangeDays))
+            let shown = activeRange >= cells.count ? cells : Array(cells.suffix(activeRange))
             GridBody(cells: shown, selected: $selected, exposeCells: false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Self.summary(shown))
