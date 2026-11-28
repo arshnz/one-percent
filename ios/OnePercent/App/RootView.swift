@@ -4,18 +4,29 @@ import SwiftData
 struct RootView: View {
     @Query private var profiles: [Profile]
     @State private var toasts = Toasts()
+    /// The rocket splash, once per cold launch (iPhone only).
+    @State private var splash = true
 
     var body: some View {
-        Group {
-            if profiles.isEmpty {
-                ImportView()
-            } else {
-                #if os(macOS)
-                MacMainView()
-                #else
-                MainTabView()
-                #endif
+        ZStack {
+            Group {
+                if profiles.isEmpty {
+                    ImportView()
+                } else {
+                    #if os(macOS)
+                    MacMainView()
+                    #else
+                    MainTabView()
+                    #endif
+                }
             }
+            #if os(iOS)
+            if splash {
+                SplashView { withAnimation(.easeOut(duration: 0.35)) { splash = false } }
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+            #endif
         }
         // The overlay reads Toasts from the environment, so it must sit inside it.
         .toasts()

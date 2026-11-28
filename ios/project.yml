@@ -51,6 +51,10 @@ targets:
     info:
       path: OnePercent/Info.plist
       properties:
+        # The system launch screen in the icon's colour, so the rocket splash
+        # follows it without a white flash.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         NSHealthShareUsageDescription: One Percent reads your sleep, heart rate, HRV, steps and workouts to show what your body recorded, and to test whether your habits show up in it. Habits you link to Health (mindful minutes, steps, water and the like) tick themselves when the day’s reading meets your line. It never writes to Health.
         # Flip to true once Apple grants the Private Cloud Compute entitlement
         # and it's added to the target — until then the on-device model answers.
