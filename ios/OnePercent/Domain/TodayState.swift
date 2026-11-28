@@ -140,4 +140,19 @@ enum TodayState {
             return a.offset < b.offset
         }.map(\.element)
     }
+
+    /// Identity statements all open the same way ("I am someone who…"), which
+    /// crowds compact rows and sidebars with repeated words. Drop the opening
+    /// so what's left is what makes each habit distinct.
+    static func shortName(_ title: String) -> String {
+        let openings = ["i am someone who ", "i am someone that ", "i am going to be ", "i am becoming ",
+                        "i am a person who ", "i'm someone who ", "i’m someone who ",
+                        "i'm an ", "i’m an ", "i'm a ", "i’m a ",
+                        "i am an ", "i am a ", "i am ", "i'm ", "i’m "]
+        var t = title.trimmingCharacters(in: .whitespaces)
+        if let o = openings.first(where: { t.lowercased().hasPrefix($0) }) { t = String(t.dropFirst(o.count)) }
+        if t.hasSuffix(".") { t.removeLast() }
+        guard !t.isEmpty else { return title.trimmingCharacters(in: .whitespaces) }
+        return t.prefix(1).uppercased() + t.dropFirst()
+    }
 }

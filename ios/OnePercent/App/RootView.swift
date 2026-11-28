@@ -45,6 +45,7 @@ struct RootView: View {
 
     var tab: TabKey = .today
     var architect: ArchitectSeed?
+    var showCoach = false
     var showSettings = false
 }
 
@@ -57,34 +58,42 @@ struct MainTabView: View {
     var body: some View {
         @Bindable var router = router
         TabView(selection: $router.tab) {
-            Tab("Today", systemImage: "sun.max", value: AppRouter.TabKey.today) {
-                LaunchpadView().macColumn()
-            }
             Tab("Compass", systemImage: "safari", value: AppRouter.TabKey.compass) {
                 CompassView().macColumn()
             }
-            Tab("Learn", systemImage: "graduationcap", value: AppRouter.TabKey.learn) {
-                LearningView().macColumn()
+            Tab("Today", systemImage: "sun.max", value: AppRouter.TabKey.today) {
+                LaunchpadView().macColumn()
             }
             Tab("Momentum", systemImage: "chart.line.uptrend.xyaxis", value: AppRouter.TabKey.momentum) {
                 MomentumView(
                     onEditHabit: { router.architect = ArchitectSeed(habit: $0) },
                     onAddHabit: { router.architect = ArchitectSeed() },
                     habitFooter: HabitFooterSlot.factory,
-                    measuredExtra: AnyView(WearableSeriesView())
+                    measuredExtra: AnyView(WearableSeriesView()),
+                    bodyView: BodyTabSlot.factory
                 )
                 .macColumn()
             }
-            BodyTabSlot.make()
         }
         .macSidebarTabs()
+        .onChange(of: router.tab) { _, new in
+            if new == .learn {
+                router.tab = .today
+                router.showCoach = true
+            } else if new == .body {
+                router.tab = .momentum
+            }
+        }
         .sheet(item: $router.architect) { ArchitectView(seed: $0).environment(router).macSheet(width: 640, height: 760) }
+        .sheet(isPresented: $router.showCoach) { LearningView(inSheet: true).macSheet(width: 600, height: 740) }
         .sheet(isPresented: $router.showSettings) { SettingsView().macSheet(width: 560, height: 720) }
         .onAppear { NotificationTaps.shared.router = router }
         #if os(iOS)
-        // Health-linked habits catch up each time the app comes forward.
+        // Flush interactive widget votes and catch up Health-linked habits on foreground.
         .onChange(of: scenePhase, initial: true) {
             guard scenePhase == .active else { return }
+            let tz = (try? ctx.fetch(FetchDescriptor<Profile>()).first?.timezone) ?? TimeZone.current.identifier
+            _ = WidgetBridge.flushPending(ctx: ctx, tz: tz)
             Task {
                 let ticked = await HealthHabits.run(ctx)
                 if !ticked.isEmpty { toasts.show("Ticked from Apple Health: \(ticked.joined(separator: ", "))", icon: "heart") }
@@ -94,13 +103,7 @@ struct MainTabView: View {
     }
 }
 
-/// Where the Body tab plugs in (the Health layer registers it).
+/// Where the Body view plugs in (the Health layer registers it).
 enum BodyTabSlot {
     @MainActor static var factory: (() -> AnyView)?
-
-    @MainActor @TabContentBuilder<AppRouter.TabKey> static func make() -> some TabContent<AppRouter.TabKey> {
-        if let f = factory {
-            Tab("Body", systemImage: "heart.text.square", value: AppRouter.TabKey.body) { f().macColumn() }
-        }
-    }
 }

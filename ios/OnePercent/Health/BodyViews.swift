@@ -41,16 +41,8 @@ struct BodyView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("THE BODY", systemImage: "waveform.path.ecg").font(.eyebrow).tracking(1.4).foregroundStyle(Theme.faint)
-                        Text("What your body recorded").font(.ui(26, weight: .semibold)).tracking(-0.5).foregroundStyle(Theme.ink)
-                        Text("Measured while you slept and moved — nothing here was remembered, rated or typed in. The charts are the evidence; the reading of them is above.")
-                            .font(.ui(14)).foregroundStyle(Theme.ink2)
-                    }
-                    .padding(.top, 12)
-                    .phoneOnly()
-
                     healthBar(samples)
+                        .padding(.top, 4)
 
                     if samples.isEmpty {
                         VStack(spacing: 8) {

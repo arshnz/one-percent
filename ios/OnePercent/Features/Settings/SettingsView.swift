@@ -30,6 +30,8 @@ struct SettingsView: View {
     @State private var nextReminder: (title: String, at: Date)?
     @State private var anchorLimit = 3
     @State private var ratingNudgeOn = true
+    @State private var loaded = false
+    @State private var savedOnDismiss = false
 
     private var profile: Profile? { profiles.first }
 
@@ -139,11 +141,18 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { save(); dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        savedOnDismiss = true
+                        save()
+                        dismiss()
+                    }
+                }
             }
         }
         .onAppear {
-            guard let p = profile else { return }
+            guard !loaded, let p = profile else { return }
+            loaded = true
             name = p.name ?? ""
             personalContext = p.personalContext ?? ""
             timezone = p.timezone
@@ -159,6 +168,10 @@ struct SettingsView: View {
                 notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
                 nextReminder = await Reminders.next()
             }
+        }
+        .onDisappear {
+            // Save edits even when the user swipes the sheet down instead of tapping Done.
+            if loaded && !savedOnDismiss { save() }
         }
         .sheet(item: $backup) { file in ShareSheet(items: [file.url]) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { restore($0) }

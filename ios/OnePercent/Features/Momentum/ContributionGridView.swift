@@ -112,18 +112,18 @@ private struct GridBody: View {
         } else if c.count > 0 {
             shape.fill(Theme.ink).frame(width: size, height: size)
         } else if c.wasSavedMiss {
-            shape.fill(Color(hex: 0xFDFBF7))
-                .overlay(shape.stroke(Color(hex: 0xEAE0D5), lineWidth: 0.5))
+            shape.fill(Theme.accentSoft)
+                .overlay(shape.stroke(Theme.amber.opacity(0.6), lineWidth: 0.75))
                 .overlay(
                     Path { p in
                         p.move(to: CGPoint(x: 1.5, y: 11)); p.addLine(to: CGPoint(x: 4.5, y: 8))
                         p.addLine(to: CGPoint(x: 6.5, y: 10)); p.addLine(to: CGPoint(x: 9.5, y: 3)); p.addLine(to: CGPoint(x: 12.5, y: 4))
                     }
-                    .stroke(Color(hex: 0xD1B98E), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                    .stroke(Theme.gold, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
                 )
                 .frame(width: size, height: size)
         } else if !c.scheduled {
-            shape.fill(Color(hex: 0xCBC7BF)).frame(width: size, height: size)
+            shape.fill(Theme.rest).frame(width: size, height: size)
         } else {
             shape.fill(Theme.card).overlay(shape.stroke(Theme.line, lineWidth: 1)).frame(width: size, height: size)
         }
@@ -152,8 +152,8 @@ struct GridLegend: View {
         FlowLayout(spacing: 12) {
             item("Target hit") { RoundedRectangle(cornerRadius: 2).fill(Theme.ink) }
             item("Fail-safe") { Stripes().clipShape(RoundedRectangle(cornerRadius: 2)) }
-            item("Saved miss") { RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0xFDFBF7)).overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(hex: 0xD1B98E))) }
-            item("Rest day") { RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0xCBC7BF)) }
+            item("Saved miss") { RoundedRectangle(cornerRadius: 2).fill(Theme.accentSoft).overlay(RoundedRectangle(cornerRadius: 2).stroke(Theme.amber.opacity(0.6))) }
+            item("Rest day") { RoundedRectangle(cornerRadius: 2).fill(Theme.rest) }
             item("Miss") { RoundedRectangle(cornerRadius: 2).fill(Theme.card).overlay(RoundedRectangle(cornerRadius: 2).stroke(Theme.line)) }
         }
     }

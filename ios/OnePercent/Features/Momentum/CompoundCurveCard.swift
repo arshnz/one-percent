@@ -140,9 +140,9 @@ struct CompoundCurveCard: View {
                             Text(Compound.format(sel.value)).font(.ui(12, weight: .semibold))
                             Text(sel.title + (sel.note.map { " · \($0)" } ?? "")).font(.ui(10)).opacity(0.7)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.buttonText)
                         .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(Theme.ink, in: RoundedRectangle(cornerRadius: 8))
+                        .background(Theme.button, in: RoundedRectangle(cornerRadius: 8))
                     }
             }
         }

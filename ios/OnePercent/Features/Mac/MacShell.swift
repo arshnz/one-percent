@@ -110,12 +110,7 @@ struct MacMainView: View {
     /// truncates every habit in a sidebar to the same words. Drop the opening
     /// so what's left is what makes each one different.
     static func shortName(_ title: String) -> String {
-        let openings = ["i am someone who ", "i am someone that ", "i am going to be ", "i am becoming ",
-                        "i am a person who ", "i'm someone who ", "i’m someone who ", "i am an ", "i am a ", "i am ", "i'm ", "i’m "]
-        var t = title.trimmingCharacters(in: .whitespaces)
-        if let o = openings.first(where: { t.lowercased().hasPrefix($0) }) { t = String(t.dropFirst(o.count)) }
-        if t.hasSuffix(".") { t.removeLast() }
-        return t.prefix(1).uppercased() + t.dropFirst()
+        TodayState.shortName(title)
     }
 
     @ViewBuilder private var detail: some View {

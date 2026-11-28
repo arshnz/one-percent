@@ -18,15 +18,21 @@ struct CheckInCardView: View {
     private let green = Color(hex: 0x2F9E6E)
 
     var body: some View {
-        HStack(alignment: .top) {
+        HStack(spacing: 10) {
             Button { open = true } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Look back on your week", systemImage: "calendar.badge.checkmark")
-                        .font(.ui(16, weight: .semibold)).foregroundStyle(Theme.ink)
-                    Text("A few honest minutes, when you’re ready. Tap to look back.")
-                        .font(.ui(13)).foregroundStyle(Theme.ink2).multilineTextAlignment(.leading)
+                HStack(spacing: 10) {
+                    Image(systemName: "calendar.badge.checkmark")
+                        .font(.ui(15, weight: .semibold))
+                        .foregroundStyle(green)
+                    Text("Weekly check-in ready")
+                        .font(.ui(13.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    Text("Review →")
+                        .font(.ui(12.5, weight: .semibold))
+                        .foregroundStyle(green)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Menu {
@@ -39,14 +45,14 @@ struct CheckInCardView: View {
                     } catch { toasts.error("Could not skip the check-in.") }
                 }
             } label: {
-                Image(systemName: "xmark").font(.ui(13, weight: .semibold)).foregroundStyle(Theme.muted)
-                    .frame(width: 32, height: 32)
+                Image(systemName: "xmark").font(.ui(12, weight: .semibold)).foregroundStyle(Theme.muted)
+                    .frame(width: 28, height: 28)
             }
             .accessibilityLabel("Dismiss the check-in")
         }
-        .padding(18)
-        .background(green.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(green.opacity(0.25)))
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(green.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(green.opacity(0.25)))
         .sheet(isPresented: $open) {
             CheckInSheet(pack: pack, onSaved: { open = false; onChanged() }).macSheet(width: 600, height: 760)
         }
@@ -66,6 +72,8 @@ struct CheckInSheet: View {
     @State private var draft = CheckInPack.Draft()
     @State private var messages: [ChatMessage] = []
     @State private var saving = false
+    @State private var pulling = false
+    @State private var showManual = false
     @Query private var habits: [Habit]
     @Query private var goals: [Goal]
     /// "What got in the way?" sweep picks, keyed habit|date.
@@ -119,10 +127,17 @@ struct CheckInSheet: View {
                         Prompts.checkinSystemWithPack(Prompts.checkinPack(habits: habits, goals: goals, now: Date(), tz: tz, compass: Compass.aiLines(ctx)))
                     }, placeholder: "Reflect honestly...")
                     .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+                    if messages.contains(where: { $0.role == "user" }) && AIEngine.status.isAvailable {
+                        Button { pullFromChat() } label: {
+                            Label(pulling ? "Pulling into check-in…" : "Pull answers into check-in", systemImage: "sparkles")
+                                .font(.ui(14, weight: .semibold))
+                        }
+                        .disabled(pulling)
+                    }
                 } header: {
                     Text("Talk it through")
                 } footer: {
-                    Text("Optional. A short, warm conversation about your real week — what you say is distilled into two sentences the coach remembers.")
+                    Text("Optional. Talk through your week and pull your answers into the form — or write them below.")
                 }
 
                 Section("Overall, how did the week feel?") {
@@ -141,32 +156,56 @@ struct CheckInSheet: View {
                     .sensoryFeedback(.selection, trigger: draft.rating)
                 }
 
-                Section("One tiny victory") {
-                    TextField("However small — it counts.", text: $draft.tinyVictory, axis: .vertical)
-                }
-                Section("What’s working") { TextField("", text: $draft.workingWell, axis: .vertical).lineLimit(2...) }
-                Section("What’s not working") { TextField("", text: $draft.notWorking, axis: .vertical).lineLimit(2...) }
-
                 Section {
-                    ForEach($draft.obstacles.indices, id: \.self) { i in
-                        VStack(alignment: .leading, spacing: 6) {
-                            TextField("If… the week gets busy", text: $draft.obstacles[i].obstacle)
-                            TextField("…then I’ll do the 2-minute version", text: $draft.obstacles[i].plan)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { showManual.toggle() }
+                    } label: {
+                        HStack {
+                            Label(showManual ? "Hide written notes" : "Write it out yourself", systemImage: "square.and.pencil")
+                                .font(.ui(14, weight: .medium))
+                                .foregroundStyle(Theme.ink)
+                            Spacer()
+                            if filledNoteCount > 0 && !showManual {
+                                Text("\(filledNoteCount) filled")
+                                    .font(.ui(12, weight: .medium))
+                                    .foregroundStyle(Theme.accent)
+                            }
+                            Image(systemName: showManual ? "chevron.up" : "chevron.down")
+                                .font(.ui(12, weight: .semibold))
+                                .foregroundStyle(Theme.faint)
                         }
                     }
-                    .onDelete { draft.obstacles.remove(atOffsets: $0) }
-                    if draft.obstacles.count < 5 {
-                        Button("Add an if-then plan", systemImage: "plus") { draft.obstacles.append(SetbackPlan(obstacle: "", plan: "")) }
-                    }
-                } header: {
-                    Text("Plans for next week’s obstacles")
-                } footer: {
-                    if !pack.priorObstacles.isEmpty {
-                        Text("Last time: " + pack.priorObstacles.map { "if \($0.obstacle), then \($0.plan)" }.joined(separator: "; "))
-                    }
+                    .buttonStyle(.plain)
                 }
 
-                Section("Anything else") { TextField("", text: $draft.freeform, axis: .vertical).lineLimit(2...) }
+                if showManual {
+                    Section("One tiny victory") {
+                        TextField("However small — it counts.", text: $draft.tinyVictory, axis: .vertical)
+                    }
+                    Section("What’s working") { TextField("", text: $draft.workingWell, axis: .vertical).lineLimit(2...) }
+                    Section("What’s not working") { TextField("", text: $draft.notWorking, axis: .vertical).lineLimit(2...) }
+
+                    Section {
+                        ForEach($draft.obstacles.indices, id: \.self) { i in
+                            VStack(alignment: .leading, spacing: 6) {
+                                TextField("If… the week gets busy", text: $draft.obstacles[i].obstacle)
+                                TextField("…then I’ll do the 2-minute version", text: $draft.obstacles[i].plan)
+                            }
+                        }
+                        .onDelete { draft.obstacles.remove(atOffsets: $0) }
+                        if draft.obstacles.count < 5 {
+                            Button("Add an if-then plan", systemImage: "plus") { draft.obstacles.append(SetbackPlan(obstacle: "", plan: "")) }
+                        }
+                    } header: {
+                        Text("Plans for next week’s obstacles")
+                    } footer: {
+                        if !pack.priorObstacles.isEmpty {
+                            Text("Last time: " + pack.priorObstacles.map { "if \($0.obstacle), then \($0.plan)" }.joined(separator: "; "))
+                        }
+                    }
+
+                    Section("Anything else") { TextField("", text: $draft.freeform, axis: .vertical).lineLimit(2...) }
+                }
 
                 Section {
                     Button(saving ? "Saving…" : pack.existing.map { $0.status != "skipped" } == true ? "Update this week’s check-in" : "Save this week’s check-in") { save() }
@@ -180,13 +219,57 @@ struct CheckInSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .onAppear {
-            if let e = pack.existing { draft = CheckInPack.Draft(e) }
+            if let e = pack.existing {
+                draft = CheckInPack.Draft(e)
+                if filledNoteCount > 0 { showManual = true }
+            }
             guard messages.isEmpty else { return }
             let wins = pack.summary.filter { $0.scheduled > 0 }
             let opener = wins.isEmpty
                 ? "Let's look back on your week together — an honest, no-guilt review."
                 : "You showed up \(wins.reduce(0) { $0 + $1.hits }) times across \(wins.count) \(wins.count == 1 ? "habit" : "habits") this week. Let's look back together — no scores, just an honest look."
             messages = [ChatMessage(role: "model", text: "\(opener) First: overall, how did the week feel, roughly 1 to 10?")]
+        }
+    }
+
+    private var filledNoteCount: Int {
+        var n = 0
+        if !draft.tinyVictory.trimmed.isEmpty { n += 1 }
+        if !draft.workingWell.trimmed.isEmpty { n += 1 }
+        if !draft.notWorking.trimmed.isEmpty { n += 1 }
+        if !draft.obstacles.filter({ !$0.obstacle.trimmed.isEmpty && !$0.plan.trimmed.isEmpty }).isEmpty { n += 1 }
+        if !draft.freeform.trimmed.isEmpty { n += 1 }
+        return n
+    }
+
+    private func pullFromChat() {
+        pulling = true
+        let transcript = AIEngine.clip(Prompts.transcript(messages, model: "COMPANION"), to: AIEngine.promptBudget)
+        Task {
+            do {
+                let out = try await AIEngine.generate(
+                    CheckInOut.self,
+                    system: "Extract the user's own weekly check-in answers from this transcript. Quote their words directly; leave anything they didn't mention empty or 0.",
+                    prompt: transcript
+                )
+                // Only fill blanks — never overwrite what the user already typed.
+                if draft.rating == nil && (1...10).contains(out.rating) { draft.rating = out.rating }
+                if draft.tinyVictory.trimmed.isEmpty, let v = out.tinyVictory.trimmed.nonEmpty { draft.tinyVictory = v }
+                if draft.workingWell.trimmed.isEmpty, let v = out.workingWell.trimmed.nonEmpty { draft.workingWell = v }
+                if draft.notWorking.trimmed.isEmpty, let v = out.notWorking.trimmed.nonEmpty { draft.notWorking = v }
+                if draft.obstacles.isEmpty {
+                    let plans = out.obstacles.compactMap { o -> SetbackPlan? in
+                        guard let ob = o.obstacle.trimmed.nonEmpty, let pl = o.plan.trimmed.nonEmpty else { return nil }
+                        return SetbackPlan(obstacle: ob, plan: pl)
+                    }
+                    if !plans.isEmpty { draft.obstacles = plans }
+                }
+                withAnimation { showManual = true }
+                toasts.show("Pulled into your check-in — review before saving.", icon: "sparkles")
+            } catch {
+                toasts.error((error as? LocalizedError)?.errorDescription ?? "Couldn’t pull answers from the chat.")
+            }
+            pulling = false
         }
     }
 

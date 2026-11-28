@@ -99,4 +99,6 @@ nonisolated enum DateText {
     static func monthDay(_ iso: String) -> String { format(iso, "MMMM d") }
     /// "Wednesday, October 29"
     static func long(_ iso: String) -> String { format(iso, "EEEE, MMMM d") }
+    /// "Wed, Oct 29"
+    static func shortDayMonth(_ iso: String) -> String { format(iso, "EEE, MMM d") }
 }

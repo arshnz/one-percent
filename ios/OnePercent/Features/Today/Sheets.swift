@@ -206,6 +206,37 @@ struct EditDaySheet: View {
     }
 }
 
+// MARK: - Quick taper count
+
+struct TaperCountSheet: View {
+    let title: String
+    let dailyLimit: Int
+    let onLog: (Int) -> Void
+    let onClose: () -> Void
+
+    @State private var qty = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(
+                title: title,
+                subtitle: "Limit today: \(dailyLimit). Log honestly — under the line is a vote.",
+                closeLabel: "Close",
+                onClose: onClose
+            )
+            Stepper3(value: $qty)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            Button { onLog(qty) } label: {
+                Label("Log today’s count (\(qty))", systemImage: "checkmark")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        }
+        .padding(20)
+        .presentationDetents([.height(265)])
+    }
+}
+
 /// The − n + counter used by taper habits.
 struct Stepper3: View {
     @Binding var value: Int

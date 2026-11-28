@@ -3,9 +3,19 @@ import Foundation
 // What the Today widget shows, handed over from the app through the App Group
 // folder. The widget can't open the SwiftData store (it lives in the app's own
 // container, mirrored to iCloud), so the app writes this small file whenever
-// Today changes and the widget only ever reads it.
+// Today changes. Tapping a row's check button in the widget updates the
+// snapshot optimistically and appends a pending vote that the app flushes into
+// SwiftData on next open.
 //
 // Compiled into both the app and the widget extension — keep it Foundation-only.
+
+nonisolated struct WidgetPendingVote: Codable, Sendable, Equatable {
+    let uid: String
+    let date: String
+    /// "target" when voting, nil when undoing today's vote.
+    let status: String?
+    let timestamp: Date
+}
 
 nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
     nonisolated struct Row: Codable, Sendable, Equatable, Identifiable {
@@ -16,19 +26,49 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         let accent: UInt32
         let isAnchor: Bool
         let isBreak: Bool
+        /// Taper habits need a numeric count, so tapping them opens the app.
+        let isTaper: Bool
         /// Today's log status on the day written ("target", "failsafe", "miss"), or nil.
         let status: String?
         /// Fixed weekdays (0 = Sunday); nil for an "N× per week, any days" habit.
         let days: [Int]?
         /// On the day written: true when today doesn't strictly ask for it
-        /// (a weekly habit with slack). Off days aren't in the snapshot at all
-        /// unless the habit could matter on a later day.
+        /// (a weekly habit with slack).
         let optionalToday: Bool
         /// On the day written: true when it's genuinely off (rest day / week done).
         let offToday: Bool
 
         var id: String { uid }
         var done: Bool { status == "target" || status == "failsafe" }
+
+        init(
+            uid: String, title: String, action: String, accent: UInt32,
+            isAnchor: Bool, isBreak: Bool, isTaper: Bool = false, status: String?,
+            days: [Int]?, optionalToday: Bool, offToday: Bool
+        ) {
+            self.uid = uid; self.title = title; self.action = action; self.accent = accent
+            self.isAnchor = isAnchor; self.isBreak = isBreak; self.isTaper = isTaper
+            self.status = status; self.days = days; self.optionalToday = optionalToday; self.offToday = offToday
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case uid, title, action, accent, isAnchor, isBreak, isTaper, status, days, optionalToday, offToday
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            uid = try c.decode(String.self, forKey: .uid)
+            title = try c.decode(String.self, forKey: .title)
+            action = try c.decode(String.self, forKey: .action)
+            accent = try c.decode(UInt32.self, forKey: .accent)
+            isAnchor = try c.decode(Bool.self, forKey: .isAnchor)
+            isBreak = try c.decode(Bool.self, forKey: .isBreak)
+            isTaper = try c.decodeIfPresent(Bool.self, forKey: .isTaper) ?? false
+            status = try c.decodeIfPresent(String.self, forKey: .status)
+            days = try c.decodeIfPresent([Int].self, forKey: .days)
+            optionalToday = try c.decode(Bool.self, forKey: .optionalToday)
+            offToday = try c.decode(Bool.self, forKey: .offToday)
+        }
     }
 
     let date: String
@@ -38,10 +78,16 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
 
     static let appGroup = "group.com.arshdeep.onepercent"
     private static let fileName = "widget-today.json"
+    private static let pendingFileName = "widget-pending-votes.json"
 
     static var url: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
             .appendingPathComponent(fileName)
+    }
+
+    static var pendingURL: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
+            .appendingPathComponent(pendingFileName)
     }
 
     static func load() -> WidgetSnapshot? {
@@ -56,6 +102,76 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         if Self.load() == self { return false }
         guard let data = try? JSONEncoder().encode(self) else { return false }
         return (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    // MARK: Interactive widget pending queue
+
+    static func loadPending() -> [WidgetPendingVote] {
+        guard let url = pendingURL, let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([WidgetPendingVote].self, from: data)) ?? []
+    }
+
+    static func hasPendingVotes() -> Bool { !loadPending().isEmpty }
+
+    private static func savePending(_ votes: [WidgetPendingVote]) {
+        guard let url = pendingURL else { return }
+        if votes.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        if let data = try? JSONEncoder().encode(votes) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Reads and clears queued widget taps so the main app can apply them to SwiftData.
+    static func drainPendingVotes() -> [WidgetPendingVote] {
+        let votes = loadPending()
+        if !votes.isEmpty { savePending([]) }
+        return votes
+    }
+
+    /// Called by the interactive widget intent: optimistically updates the
+    /// snapshot for immediate visual feedback and queues the write for SwiftData.
+    @discardableResult
+    static func toggleFromWidget(uid: String, now: Date = Date()) -> Bool {
+        guard let snap = load() else { return false }
+        let (updated, vote) = snap.toggling(uid: uid, now: now)
+        guard let vote else { return false }
+        updated.save()
+        var pending = loadPending().filter { !($0.uid == vote.uid && $0.date == vote.date) }
+        pending.append(vote)
+        savePending(pending)
+        return true
+    }
+
+    /// Pure transformation used by both `toggleFromWidget` and unit tests.
+    func toggling(uid: String, now: Date) -> (WidgetSnapshot, WidgetPendingVote?) {
+        let tz = TimeZone(identifier: timezone) ?? .current
+        let today = Self.iso(now, tz: tz)
+        let sameDay = (date == today)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let weekday = cal.component(.weekday, from: now) - 1
+
+        var emitted: WidgetPendingVote?
+        let newRows: [Row] = rows.map { r in
+            let currentStatus = sameDay ? r.status : nil
+            let optToday = sameDay ? r.optionalToday : (r.days == nil)
+            let offToday = sameDay ? r.offToday : (r.days.map { !$0.contains(weekday) } ?? false)
+            guard r.uid == uid && !r.isTaper else {
+                return Row(uid: r.uid, title: r.title, action: r.action, accent: r.accent,
+                           isAnchor: r.isAnchor, isBreak: r.isBreak, isTaper: r.isTaper,
+                           status: currentStatus, days: r.days, optionalToday: optToday, offToday: offToday)
+            }
+            let wasDone = currentStatus == "target" || currentStatus == "failsafe"
+            let nextStatus: String? = wasDone ? nil : "target"
+            emitted = WidgetPendingVote(uid: uid, date: today, status: nextStatus, timestamp: now)
+            return Row(uid: r.uid, title: r.title, action: r.action, accent: r.accent,
+                       isAnchor: r.isAnchor, isBreak: r.isBreak, isTaper: r.isTaper,
+                       status: nextStatus, days: r.days, optionalToday: optToday, offToday: offToday)
+        }
+        return (WidgetSnapshot(date: today, timezone: timezone, rows: newRows), emitted)
     }
 
     // MARK: Reading it back
@@ -83,7 +199,7 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         let weekday = cal.component(.weekday, from: now) - 1
         let due = rows.filter { $0.days.map { $0.contains(weekday) } ?? true }
             .map { Row(uid: $0.uid, title: $0.title, action: $0.action, accent: $0.accent, isAnchor: $0.isAnchor,
-                       isBreak: $0.isBreak, status: nil, days: $0.days, optionalToday: $0.days == nil, offToday: false) }
+                       isBreak: $0.isBreak, isTaper: $0.isTaper, status: nil, days: $0.days, optionalToday: $0.days == nil, offToday: false) }
         let ordered = due.filter(\.isAnchor) + due.filter { !$0.isAnchor }
         return Day(rows: ordered, votesLeft: ordered.filter { !$0.optionalToday }.count, carriedOver: true)
     }

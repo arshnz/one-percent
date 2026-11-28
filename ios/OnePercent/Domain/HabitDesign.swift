@@ -56,8 +56,9 @@ struct HabitDraft: Equatable {
     var sectionNotes: [String: String] = [:]
     /// Locked steps 2..N of the ladder (phase 1 lives in the fields above).
     var extraPhases: [LadderStep] = []
-    /// "I can do this fail-safe in under two minutes."
-    var confirmedQuick = false
+    /// Kept for backwards compatibility with older form checks; defaults true
+    /// so creating a habit isn't blocked by a mandatory checkbox.
+    var confirmedQuick = true
 
     var breaking: Bool { kind == "break" }
     var taper: Bool { breaking && breakMode == "taper" }

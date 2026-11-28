@@ -268,3 +268,23 @@ struct InsightsOut {
     @Guide(description: "3 to 5 insights, 1 to 2 sentences each, no markdown", .count(3...5))
     var insights: [String]
 }
+
+@Generable
+struct CheckInObstacleOut {
+    var obstacle: String
+    var plan: String
+}
+
+@Generable
+struct CheckInOut {
+    @Guide(description: "1 to 10 overall week rating if mentioned, else 0", .range(0...10))
+    var rating: Int
+    @Guide(description: "one tiny victory they mentioned, else empty")
+    var tinyVictory: String
+    @Guide(description: "what is working well, else empty")
+    var workingWell: String
+    @Guide(description: "what is not working, else empty")
+    var notWorking: String
+    @Guide(description: "up to 3 concrete if-then plans discussed", .count(0...3))
+    var obstacles: [CheckInObstacleOut]
+}

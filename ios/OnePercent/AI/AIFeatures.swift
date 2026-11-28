@@ -93,7 +93,7 @@ struct CoachView: View {
                 }
             }
         }
-        .sheet(item: $open) { CoachChatView(conversation: $0).macSheet(width: 680, height: 760) }
+        .navigationDestination(item: $open) { CoachChatView(conversation: $0) }
     }
 }
 
@@ -128,63 +128,60 @@ struct CoachChatView: View {
     private var tz: String { profiles.first?.timezone ?? TimeZone.current.identifier }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if messages.isEmpty {
-                            Text("Ask about building or breaking a habit — the coach knows your habits, goals and recent weeks.")
-                                .font(.ui(14)).foregroundStyle(Theme.ink2)
-                            ForEach(Self.starters, id: \.self) { s in
-                                Button { ask(s) } label: {
-                                    Text(s).font(.ui(14)).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-                                }
-                                .buttonStyle(.plain)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if messages.isEmpty {
+                        Text("Ask about building or breaking a habit — the coach knows your habits, goals and recent weeks.")
+                            .font(.ui(14)).foregroundStyle(Theme.ink2)
+                        ForEach(Self.starters, id: \.self) { s in
+                            Button { ask(s) } label: {
+                                Text(s).font(.ui(14)).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                             }
+                            .buttonStyle(.plain)
                         }
-                        ForEach(Array(conversation.sortedMessages.enumerated()), id: \.offset) { _, m in
-                            MessageBubble(message: ChatMessage(role: m.role, text: m.text))
-                        }
-                        if busy {
-                            MessageBubble(message: ChatMessage(role: "user", text: asking))
-                            MessageBubble(message: ChatMessage(role: "model", text: streaming.isEmpty ? "…" : streaming), streaming: true)
-                        }
-                        if let error { Text(error).font(.ui(13)).foregroundStyle(Theme.red) }
-                        Color.clear.frame(height: 1).id("end")
                     }
-                    .padding(16)
+                    ForEach(Array(conversation.sortedMessages.enumerated()), id: \.offset) { _, m in
+                        MessageBubble(message: ChatMessage(role: m.role, text: m.text))
+                    }
+                    if busy {
+                        MessageBubble(message: ChatMessage(role: "user", text: asking))
+                        MessageBubble(message: ChatMessage(role: "model", text: streaming.isEmpty ? "…" : streaming), streaming: true)
+                    }
+                    if let error { Text(error).font(.ui(13)).foregroundStyle(Theme.red) }
+                    Color.clear.frame(height: 1).id("end")
                 }
-                .onChange(of: streaming) { proxy.scrollTo("end", anchor: .bottom) }
-                .onChange(of: conversation.messages?.count) { proxy.scrollTo("end", anchor: .bottom) }
+                .padding(16)
             }
-            .background(Theme.bg)
-            .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle(conversation.title)
-            .inlineTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("Hand off to another AI", systemImage: "arrow.up.forward.app") { openHandOff() }
-                        Button("Rename", systemImage: "pencil") { newTitle = conversation.title; renaming = true }
-                        Button("Delete chat", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                }
+            .onChange(of: streaming) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: conversation.messages?.count) { proxy.scrollTo("end", anchor: .bottom) }
+        }
+        .background(Theme.bg)
+        .safeAreaInset(edge: .bottom) { composer }
+        .navigationTitle(conversation.title)
+        .inlineTitle()
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Hand off to another AI", systemImage: "arrow.up.forward.app") { openHandOff() }
+                    Button("Rename", systemImage: "pencil") { newTitle = conversation.title; renaming = true }
+                    Button("Delete chat", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                } label: { Image(systemName: "ellipsis.circle") }
             }
-            .alert("Rename chat", isPresented: $renaming) {
-                TextField("Title", text: $newTitle)
-                Button("Save") {
-                    if let t = newTitle.trimmed.nonEmpty { conversation.title = String(t.prefix(120)); try? ctx.save() }
-                }
-                Button("Cancel", role: .cancel) {}
+        }
+        .alert("Rename chat", isPresented: $renaming) {
+            TextField("Title", text: $newTitle)
+            Button("Save") {
+                if let t = newTitle.trimmed.nonEmpty { conversation.title = String(t.prefix(120)); try? ctx.save() }
             }
-            .confirmationDialog("Delete this chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { ctx.delete(conversation); try? ctx.save(); dismiss() }
-            } message: { Text("This can’t be undone.") }
-            .sheet(item: $handOff) { h in
-                HandOffSheet(handOff: h) { reply in save(question: pendingQuestion ?? "", answer: reply) }
-            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete this chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { ctx.delete(conversation); try? ctx.save(); dismiss() }
+        } message: { Text("This can’t be undone.") }
+        .sheet(item: $handOff) { h in
+            HandOffSheet(handOff: h) { reply in save(question: pendingQuestion ?? "", answer: reply) }
         }
     }
 

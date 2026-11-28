@@ -1,9 +1,10 @@
 import SwiftUI
 import WidgetKit
+import AppIntents
 
-// The Today widget: full width, medium height. Today's habits in the
-// Launchpad's order (anchors first), each with whether it's done. View only;
-// a tap opens the app.
+// The Today widget: medium (3 rows) or large (6 rows — the full workbook cap).
+// Tap a habit's circle to cast or undo a vote right from the Home Screen;
+// tapping anywhere else opens One Percent.
 
 @main
 struct OnePercentWidgets: WidgetBundle {
@@ -17,8 +18,28 @@ struct TodayWidget: Widget {
                 .containerBackground(for: .widget) { Palette.bg }
         }
         .configurationDisplayName("Today")
-        .description("Today’s habits and the votes still to cast.")
-        .supportedFamilies([.systemMedium])
+        .description("Today’s habits — tap a circle to cast your vote right from the Home Screen.")
+        .supportedFamilies([.systemMedium, .systemLarge])
+    }
+}
+
+// MARK: Interactive Intent
+
+struct ToggleHabitVoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "Toggle habit vote"
+    static let description = IntentDescription("Cast or undo today’s vote for a habit.")
+
+    @Parameter(title: "Habit ID")
+    var habitUid: String
+
+    init() { self.habitUid = "" }
+    init(habitUid: String) { self.habitUid = habitUid }
+
+    nonisolated func perform() async throws -> some IntentResult {
+        if WidgetSnapshot.toggleFromWidget(uid: habitUid) {
+            WidgetCenter.shared.reloadTimelines(ofKind: "TodayWidget")
+        }
+        return .result()
     }
 }
 
@@ -52,7 +73,9 @@ struct TodayProvider: TimelineProvider {
 
 struct TodayWidgetView: View {
     let entry: TodayEntry
-    private static let maxRows = 3
+    @Environment(\.widgetFamily) private var family
+
+    private var maxRows: Int { family == .systemLarge ? 6 : 3 }
 
     var body: some View {
         if let snap = entry.snapshot {
@@ -71,8 +94,8 @@ struct TodayWidgetView: View {
     }
 
     private func content(_ day: WidgetSnapshot.Day) -> some View {
-        let overflow = day.rows.count > Self.maxRows
-        let shown = Array(day.rows.prefix(overflow ? Self.maxRows - 1 : Self.maxRows))
+        let overflow = day.rows.count > maxRows
+        let shown = Array(day.rows.prefix(overflow ? maxRows - 1 : maxRows))
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 eyebrow("Today")
@@ -86,13 +109,13 @@ struct TodayWidgetView: View {
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.accent)
                 }
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, family == .systemLarge ? 12 : 8)
 
             if day.rows.isEmpty {
                 Text("A rest day. No votes owed.")
                     .font(.system(size: 15, design: .serif)).foregroundStyle(Palette.ink2)
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 8) {
                 ForEach(shown) { row($0) }
                 if overflow {
                     Text("+\(day.rows.count - shown.count) more")
@@ -108,7 +131,6 @@ struct TodayWidgetView: View {
     private func row(_ r: WidgetSnapshot.Row) -> some View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 1.5).fill(Color(hex: r.accent)).frame(width: 3, height: 28)
-            statusIcon(r).font(.system(size: 15)).frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     if r.isAnchor {
@@ -117,6 +139,7 @@ struct TodayWidgetView: View {
                     Text(r.title)
                         .font(.system(size: 13.5, weight: .medium, design: .serif))
                         .foregroundStyle(r.done ? Palette.muted : Palette.ink)
+                        .strikethrough(r.done, color: Palette.faint)
                         .lineLimit(1)
                 }
                 if r.action != r.title {
@@ -124,9 +147,20 @@ struct TodayWidgetView: View {
                         .font(.system(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(1)
                 }
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
             if r.optionalToday && !r.done {
                 Text("optional").font(.system(size: 10.5)).foregroundStyle(Palette.faint)
+            }
+            if r.isTaper && !r.done {
+                statusIcon(r).font(.system(size: 18)).frame(width: 28, height: 28)
+            } else {
+                Button(intent: ToggleHabitVoteIntent(habitUid: r.uid)) {
+                    statusIcon(r)
+                        .font(.system(size: 20))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -177,11 +211,11 @@ extension WidgetSnapshot {
         date: WidgetSnapshot.iso(Date(), tz: .current),
         timezone: TimeZone.current.identifier,
         rows: [
-            .init(uid: "a", title: "I meditate every morning", action: "10 minutes", accent: 0x6B8F71, isAnchor: true, isBreak: false,
+            .init(uid: "a", title: "Meditate every morning", action: "10 minutes", accent: 0x6B8F71, isAnchor: true, isBreak: false,
                   status: "target", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-            .init(uid: "b", title: "I am a reader", action: "10 pages", accent: 0x5B7F95, isAnchor: false, isBreak: false,
+            .init(uid: "b", title: "Read before bed", action: "10 pages", accent: 0x5B7F95, isAnchor: false, isBreak: false,
                   status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-            .init(uid: "c", title: "I am a runner", action: "3 km", accent: 0xC2855A, isAnchor: false, isBreak: false,
+            .init(uid: "c", title: "Run outdoors", action: "3 km", accent: 0xC2855A, isAnchor: false, isBreak: false,
                   status: nil, days: nil, optionalToday: true, offToday: false),
         ]
     )

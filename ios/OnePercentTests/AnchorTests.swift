@@ -77,4 +77,35 @@ import Testing
         let fresh = habit("New", created: Date())
         #expect(try DailyLoop.setAnchor(fresh, true, ctx: ctx) == .set)
     }
+
+    @Test func shortNameDropsIdentityPrefix() {
+        #expect(TodayState.shortName("I am someone who meditates daily.") == "Meditates daily")
+        #expect(TodayState.shortName("I'm a runner") == "Runner")
+        #expect(TodayState.shortName("Read 10 pages") == "Read 10 pages")
+    }
+
+    @Test func widgetToggleFlipsVoteAndSkipsTaper() {
+        let now = Date()
+        let tz = "Pacific/Auckland"
+        let today = WidgetSnapshot.iso(now, tz: TimeZone(identifier: tz)!)
+        let snap = WidgetSnapshot(
+            date: today,
+            timezone: tz,
+            rows: [
+                .init(uid: "h1", title: "Meditate", action: "10m", accent: 0x6B8F71, isAnchor: true, isBreak: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "h2", title: "Phone", action: "≤2", accent: 0x5C6BC0, isAnchor: false, isBreak: true, isTaper: true, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+            ]
+        )
+
+        let (voted, v1) = snap.toggling(uid: "h1", now: now)
+        #expect(v1?.status == "target")
+        #expect(voted.rows[0].done)
+
+        let (undone, v2) = voted.toggling(uid: "h1", now: now)
+        #expect(v2?.status == nil)
+        #expect(!undone.rows[0].done)
+
+        let (_, vTaper) = snap.toggling(uid: "h2", now: now)
+        #expect(vTaper == nil)
+    }
 }

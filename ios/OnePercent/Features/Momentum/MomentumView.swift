@@ -12,6 +12,10 @@ struct MomentumView: View {
     var measuredExtra: AnyView?
     /// The cached "What the data says" card (it refreshes via the AI layer).
     var insights: AnyView?
+    /// Optional Body view shown as a second segment on iPhone.
+    var bodyView: (() -> AnyView)?
+
+    private enum Section { case habits, body }
 
     @Query(sort: \Habit.createdAt) private var habits: [Habit]
     @Query private var logs: [HabitLog]
@@ -22,6 +26,7 @@ struct MomentumView: View {
     @State private var now = Date()
     @State private var showDetails = false
     @State private var data: MomentumData?
+    @State private var section: Section = .habits
 
     private var tz: String { profiles.first?.timezone ?? TimeZone.current.identifier }
 
@@ -39,19 +44,49 @@ struct MomentumView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    header.phoneOnly()
-                    if let data { content(data) } else { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
+        VStack(spacing: 0) {
+            #if os(iOS)
+            if bodyView != nil {
+                HStack(alignment: .center, spacing: 12) {
+                    Text(section == .habits ? "Momentum" : "Body")
+                        .font(.ui(26, weight: .bold))
+                        .tracking(-0.5)
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    Picker("Momentum section", selection: $section) {
+                        Text("Habits").tag(Section.habits)
+                        Text("Body").tag(Section.body)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 156)
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 32)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+                .background(Theme.bg)
             }
-            .background(Theme.bg)
-            .refreshable { now = Date() }
-            .hidePhoneNavBar()
+            #endif
+            if section == .body, let bodyView {
+                bodyView()
+            } else {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            if bodyView == nil { header.phoneOnly() }
+                            if let data { content(data) } else { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, bodyView != nil ? 4 : 0)
+                        .padding(.bottom, 32)
+                    }
+                    .background(Theme.bg)
+                    .refreshable { now = Date() }
+                    .hidePhoneNavBar()
+                }
+            }
         }
+        .background(Theme.bg)
         .onChange(of: scenePhase) { if scenePhase == .active { now = Date() } }
         .task(id: inputs) { data = Momentum.compute(habits: habits, checkIns: checkIns, now: now, tz: tz) }
     }
@@ -198,15 +233,24 @@ struct HabitMomentumCard: View {
         let color = Theme.accent(for: t.habit)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if breaking {
-                        Label("Breaking" + (t.habit.breakMode == "taper" ? " · taper" : ""), systemImage: "shield")
-                            .font(.ui(10, weight: .semibold)).foregroundStyle(Theme.breakAccent)
-                            .padding(.horizontal, 7).padding(.vertical, 2).background(Theme.breakAccent.opacity(0.08), in: Capsule())
+                Button { onEdit?(t.habit) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if breaking {
+                            Label("Breaking" + (t.habit.breakMode == "taper" ? " · taper" : ""), systemImage: "shield")
+                                .font(.ui(10, weight: .semibold)).foregroundStyle(Theme.breakAccent)
+                                .padding(.horizontal, 7).padding(.vertical, 2).background(Theme.breakAccent.opacity(0.08), in: Capsule())
+                        }
+                        Text(TodayState.shortName(t.habit.title))
+                            .font(.ui(15, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
                     }
-                    Text(t.habit.title).font(.ui(14, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                Spacer()
+                .buttonStyle(.plain)
+                .disabled(onEdit == nil)
                 Text(t.paused ? "Paused" : "Showing up \(t.consistency.rhythm)%")
                     .font(.ui(12))
                     .padding(.horizontal, 8).padding(.vertical, 3)

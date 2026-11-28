@@ -197,7 +197,7 @@ struct CompassView: View {
             let anchors = habits.filter(\.isAnchor)
             Text("Your non-negotiables — the trunk that holds everything else up.").font(.ui(12)).foregroundStyle(Theme.faint)
             if anchors.isEmpty {
-                Text("None yet. Tap the pin on a habit’s card on Today to make it an anchor.").font(.ui(13)).foregroundStyle(Theme.faint)
+                Text("None yet. Long-press a habit on Today (or tap into it) to make it an anchor.").font(.ui(13)).foregroundStyle(Theme.faint)
             }
             ForEach(anchors) { h in HabitLinkRow(habit: h) }
         }
@@ -275,6 +275,8 @@ private struct DomainCard: View {
     @Environment(Toasts.self) private var toasts
     @Query private var profiles: [Profile]
     @State private var note = ""
+    @State private var noteLoaded = false
+    @State private var noteTask: Task<Void, Never>?
     @State private var showShelved = false
 
     private var active: [Goal] { goals.filter { $0.status == "active" } }
@@ -294,8 +296,10 @@ private struct DomainCard: View {
         .padding(16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line))
-        .onAppear { note = latest?.note ?? "" }
-        .onChange(of: latest?.uid) { note = latest?.note ?? "" }
+        .onAppear { syncNote() }
+        .onChange(of: latest?.uid) { syncNote() }
+        .onChange(of: note) { scheduleNoteSave() }
+        .onDisappear { flushNoteSave() }
     }
 
     private var summary: some View {
@@ -373,9 +377,34 @@ private struct DomainCard: View {
     }
 
     private func rate(_ n: Int) {
+        noteTask?.cancel()
+        noteTask = nil
         do {
             try Compass.rate(domain.uid, score: n, note: latest == nil ? nil : note, profile: profiles.first, tz: tz, ctx: ctx)
         } catch { toasts.error("Could not save the rating.") }
+    }
+
+    private func syncNote() {
+        noteLoaded = false
+        note = latest?.note ?? ""
+        DispatchQueue.main.async { noteLoaded = true }
+    }
+
+    private func scheduleNoteSave() {
+        guard noteLoaded, let r = latest, note != (r.note ?? "") else { return }
+        noteTask?.cancel()
+        noteTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            flushNoteSave()
+        }
+    }
+
+    private func flushNoteSave() {
+        noteTask?.cancel()
+        noteTask = nil
+        guard noteLoaded, let r = latest, note != (r.note ?? "") else { return }
+        try? Compass.rate(domain.uid, score: r.score, note: note, profile: profiles.first, tz: tz, ctx: ctx)
     }
 }
 
@@ -462,13 +491,19 @@ private struct HabitLinkRow: View {
 
     var body: some View {
         Button { router.architect = ArchitectSeed(habit: habit) } label: {
-            HStack {
-                if habit.isAnchor { Image(systemName: "pin.fill").font(.ui(10)).foregroundStyle(Theme.accent) }
-                Text(habit.title).font(.ui(13)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+            HStack(spacing: 8) {
+                if habit.isAnchor {
+                    Image(systemName: "pin.fill").font(.ui(10)).foregroundStyle(Theme.accent)
+                } else {
+                    Circle().fill(Theme.accent(for: habit)).frame(width: 7, height: 7)
+                }
+                Text(TodayState.shortName(habit.title)).font(.ui(13.5)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
                 if habit.pausedAt != nil { Text("paused").font(.ui(11)).foregroundStyle(Theme.faint) }
                 Spacer()
                 Image(systemName: "arrow.up.right").font(.ui(11)).foregroundStyle(Theme.faint)
             }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

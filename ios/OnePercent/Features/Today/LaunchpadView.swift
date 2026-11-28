@@ -1,7 +1,8 @@
 import SwiftUI
 import SwiftData
 
-// The Launchpad — a port of client/src/pages/Launchpad.tsx.
+// The Launchpad (Today) — fast daily logging via compact rows, with full
+// reflection details one tap away in HabitDetailSheet.
 struct LaunchpadView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var ctx
@@ -17,6 +18,16 @@ struct LaunchpadView: View {
 
     @State private var now = Date()
     @State private var snoozeTick = 0
+    @State private var confetti = 0
+    @State private var selectedHabitUid: DetailSelection?
+    @State private var showDone = true
+    @State private var showRest = false
+    @State private var showPaused = false
+
+    private struct DetailSelection: Identifiable {
+        let uid: String
+        var id: String { uid }
+    }
 
     /// The workbook's cap on concurrent habits.
     static let slots = 6
@@ -30,15 +41,23 @@ struct LaunchpadView: View {
         let pack = CheckInPack.current(habits: habits, checkIns: checkIns, goals: goals, now: now, tz: tz)
         let live = habits.filter { $0.archivedAt == nil }
         let paused = live.filter { $0.pausedAt != nil }
-        let running = live.count - paused.count
-        let onAddHabit: (() -> Void)? = { router.architect = ArchitectSeed() }
-        let onEditHabit: ((Habit) -> Void)? = { router.architect = ArchitectSeed(habit: $0) }
-        let onOpenCompass: (() -> Void)? = { router.tab = .compass }
+        let canAdd = live.count < Self.slots
+        let onAddHabit: () -> Void = { router.architect = ArchitectSeed() }
+        let onEditHabit: (Habit) -> Void = { router.architect = ArchitectSeed(habit: $0) }
+        let onOpenCompass: () -> Void = { router.tab = .compass }
+
+        let ordered = TodayState.sorted(payload)
+        let isDone: (HabitToday) -> Bool = { $0.todayLog.map { $0.status != "miss" } ?? false }
+        let openAnchors = ordered.filter { TodayState.pinned($0, weekday: payload.weekday) && !isDone($0) }
+        let openRest = ordered.filter { !TodayState.pinned($0, weekday: payload.weekday) && TodayState.tier($0, weekday: payload.weekday) < 2 && !isDone($0) }
+        let doneItems = ordered.filter { isDone($0) }
+        let offItems = ordered.filter { TodayState.tier($0, weekday: payload.weekday) == 2 && !isDone($0) }
+        let allVotesCast = !payload.habits.isEmpty && TodayState.remaining(payload) == 0
 
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    header(payload)
+                VStack(alignment: .leading, spacing: 14) {
+                    header(payload, canAdd: canAdd, onAdd: onAddHabit)
 
                     if pack.isDue {
                         CheckInCardView(pack: pack, onChanged: replan, onSnooze: {
@@ -47,67 +66,87 @@ struct LaunchpadView: View {
                         })
                     }
 
-                    if goals.isEmpty, let onOpenCompass {
+                    if goals.isEmpty {
                         compassNudge(onOpenCompass)
                     }
+
                     if live.isEmpty {
-                        Text("One habit, built properly, beats six started at once. Engineer your first — every vote you cast is a step toward who you want to become.")
-                            .font(.ui(14.5)).foregroundStyle(Theme.muted)
-                    }
-                    if running > 2 {
-                        (Text("A word on focus: ").fontWeight(.semibold).foregroundStyle(Theme.ink)
-                         + Text("the more change you take on at once, the less of it sticks. The rule of thumb is one personal habit, one professional — you’re running \(running). Consider pausing the rest until one feels automatic."))
-                            .font(.ui(13.5)).foregroundStyle(Theme.ink2)
-                            .padding(.horizontal, 16).padding(.vertical, 12)
-                            .background(Color(hex: 0xFBF7EC).opacity(0.9), in: RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(hex: 0xE4DCC9)))
+                        emptyState(onAddHabit)
+                    } else if allVotesCast {
+                        allDoneCard
                     }
 
-                    let ordered = TodayState.sorted(payload)
-                    let anchors = ordered.filter { TodayState.pinned($0, weekday: payload.weekday) }
-                    let rest = ordered.filter { !TodayState.pinned($0, weekday: payload.weekday) }
-                    if !anchors.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Eyebrow("Anchors · \(anchors.count)", color: Theme.accent)
-                            Text("Non-negotiable. On a hard day, these come first.")
-                                .font(.ui(12.5)).foregroundStyle(Theme.muted)
+                    if !openAnchors.isEmpty {
+                        Eyebrow("Anchors · \(openAnchors.count)", color: Theme.accent)
+                            .padding(.horizontal, 4)
+                            .padding(.top, 4)
+                        VStack(spacing: 10) {
+                            ForEach(openAnchors) { item in row(item, payload: payload, onEdit: onEditHabit) }
                         }
-                        .padding(.top, 6)
-                    }
-                    ForEach(anchors) { item in
-                        HabitCardView(item: item, today: payload.date, weekday: payload.weekday, onEdit: onEditHabit, onChanged: replan)
-                    }
-                    if !anchors.isEmpty && !rest.isEmpty {
-                        Eyebrow("Everything else").padding(.top, 10)
-                    }
-                    ForEach(rest) { item in
-                        HabitCardView(item: item, today: payload.date, weekday: payload.weekday, onEdit: onEditHabit, onChanged: replan)
                     }
 
-                    if live.count < Self.slots, let onAddHabit {
-                        Button(action: onAddHabit) {
+                    if !openRest.isEmpty {
+                        Eyebrow(openAnchors.isEmpty ? "Today" : "Everything else")
+                            .padding(.horizontal, 4)
+                            .padding(.top, openAnchors.isEmpty ? 4 : 8)
+                        VStack(spacing: 10) {
+                            ForEach(openRest) { item in row(item, payload: payload, onEdit: onEditHabit) }
+                        }
+                    }
+
+                    if !doneItems.isEmpty {
+                        disclosureHeader("Done today · \(doneItems.count)", expanded: $showDone)
+                            .padding(.horizontal, 4)
+                            .padding(.top, 8)
+                        if showDone {
                             VStack(spacing: 10) {
-                                Image(systemName: "plus").font(.ui(18, weight: .medium))
-                                    .frame(width: 42, height: 42).background(Theme.rest, in: Circle())
-                                Text("Add a habit").font(.ui(14, weight: .semibold))
+                                ForEach(doneItems) { item in row(item, payload: payload, onEdit: onEditHabit) }
                             }
-                            .foregroundStyle(Theme.faint)
-                            .frame(maxWidth: .infinity, minHeight: 140)
-                            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.faint.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
                         }
-                        .buttonStyle(.plain)
                     }
 
-                    if !paused.isEmpty { pausedSection(paused) }
+                    if !offItems.isEmpty {
+                        disclosureHeader("Not today · \(offItems.count)", expanded: $showRest)
+                            .padding(.horizontal, 4)
+                            .padding(.top, 6)
+                        if showRest {
+                            VStack(spacing: 10) {
+                                ForEach(offItems) { item in row(item, payload: payload, onEdit: onEditHabit) }
+                            }
+                        }
+                    }
+
+                    if !paused.isEmpty {
+                        pausedSection(paused)
+                    }
+
+                    if !live.isEmpty && !allVotesCast {
+                        quoteFooter
+                    }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 10)
                 .padding(.bottom, 32)
             }
             .background(Theme.bg)
+            .overlay { ConfettiBurst(trigger: confetti) }
             .refreshable { now = Date() }
             .hidePhoneNavBar()
         }
-        .onChange(of: scenePhase) { if scenePhase == .active { now = Date() } }
+        .sheet(item: $selectedHabitUid) { sel in
+            HabitDetailSheet(
+                habitUid: sel.uid,
+                tz: tz,
+                onEdit: onEditHabit,
+                onChanged: replan
+            )
+            .macSheet(width: 560, height: 680)
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active {
+                _ = WidgetBridge.flushPending(ctx: ctx, tz: tz)
+                now = Date()
+            }
+        }
         // The home-screen widget reads a snapshot of this screen.
         .task(id: WidgetBridge.snapshot(payload, tz: tz)) { WidgetBridge.publish(payload, tz: tz) }
         // Replan notifications whenever anything they depend on changes.
@@ -127,82 +166,198 @@ struct LaunchpadView: View {
         }
     }
 
-    private func header(_ p: TodayPayload) -> some View {
+    // MARK: Components
+
+    private func row(_ item: HabitToday, payload: TodayPayload, onEdit: @escaping (Habit) -> Void) -> some View {
+        HabitRowView(
+            item: item,
+            today: payload.date,
+            weekday: payload.weekday,
+            onOpenDetail: { selectedHabitUid = DetailSelection(uid: $0.uid) },
+            onEdit: onEdit,
+            onVoteConfetti: { confetti += 1 },
+            onChanged: replan
+        )
+    }
+
+    private func header(_ p: TodayPayload, canAdd: Bool, onAdd: @escaping () -> Void) -> some View {
         let left = TodayState.remaining(p)
-        let first = Self.firstName(profiles.first?.name)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: "paperplane").font(.ui(12))
-                Eyebrow("The Launchpad")
-                Spacer()
-                Button { router.showSettings = true } label: {
-                    Image(systemName: "gearshape").font(.ui(17)).foregroundStyle(Theme.ink2).frame(width: 36, height: 36)
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Today")
+                    .font(.ui(28, weight: .bold))
+                    .tracking(-0.5)
+                    .foregroundStyle(Theme.ink)
+                HStack(spacing: 5) {
+                    Text(DateText.shortDayMonth(p.date))
+                        .foregroundStyle(Theme.muted)
+                    if !p.habits.isEmpty {
+                        Text("·").foregroundStyle(Theme.faint)
+                        Text(left == 0 ? "All votes cast" : "\(left) \(left == 1 ? "vote" : "votes") left")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(left == 0 ? Theme.green : Theme.accent)
+                    }
                 }
+                .font(.ui(13.5))
+            }
+            Spacer()
+            HStack(spacing: 8) {
+                Button { router.showCoach = true } label: {
+                    Image(systemName: "sparkles")
+                        .font(.ui(15, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 38, height: 38)
+                        .background(Theme.card, in: Circle())
+                        .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Habit Coach")
+                if canAdd {
+                    Button(action: onAdd) {
+                        Image(systemName: "plus")
+                            .font(.ui(16, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 38, height: 38)
+                            .background(Theme.card, in: Circle())
+                            .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add a habit")
+                }
+                Button { router.showSettings = true } label: {
+                    Image(systemName: "gearshape")
+                        .font(.ui(16))
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 38, height: 38)
+                        .background(Theme.card, in: Circle())
+                        .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+                }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Settings")
             }
-            .foregroundStyle(Theme.faint)
-            Text(Self.greeting(now) + (first.map { ", \($0)" } ?? ""))
-                .font(.ui(27, weight: .bold)).tracking(-0.5).foregroundStyle(Theme.ink)
-            Text(DateText.long(p.date) + (p.habits.isEmpty ? "" : " · \(left) \(left == 1 ? "vote" : "votes") left to cast"))
-                .font(.ui(14.5)).foregroundStyle(Theme.muted)
-            HStack(spacing: 14) {
-                Theme.accent.opacity(0.45).frame(width: 2)
-                Text("“\(Quotes.ofTheDay(now))”").font(.serif(16.5, italic: true)).foregroundStyle(Theme.ink)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 12)
         }
-        .padding(.top, 12)
+        .padding(.horizontal, 4)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+    }
+
+    private var allDoneCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "checkmark")
+                .font(.ui(18, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 42, height: 42)
+                .background(Theme.green, in: Circle())
+            Text("All votes cast today")
+                .font(.serif(19))
+                .foregroundStyle(Theme.ink)
+            Text("“\(Quotes.ofTheDay(now))”")
+                .font(.serif(14, italic: true))
+                .foregroundStyle(Theme.ink2)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+        .padding(.horizontal, 16)
+        .card()
+    }
+
+    private var quoteFooter: some View {
+        HStack(spacing: 12) {
+            Theme.accent.opacity(0.35).frame(width: 2)
+            Text("“\(Quotes.ofTheDay(now))”")
+                .font(.serif(13.5, italic: true))
+                .foregroundStyle(Theme.muted)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 14)
+        .padding(.horizontal, 4)
+    }
+
+    private func emptyState(_ onAdd: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("One habit, built properly, beats six started at once. Engineer your first — every vote you cast is a step toward who you want to become.")
+                .font(.ui(14.5))
+                .foregroundStyle(Theme.ink2)
+            Button(action: onAdd) {
+                Label("Engineer your first habit", systemImage: "plus")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        }
+        .padding(20)
+        .card()
+    }
+
+    private func disclosureHeader(_ title: String, expanded: Binding<Bool>) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { expanded.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+                    .font(.ui(10, weight: .semibold))
+                    .foregroundStyle(Theme.faint)
+                Eyebrow(title)
+                Spacer()
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func compassNudge(_ open: @escaping () -> Void) -> some View {
         Button(action: open) {
-            HStack(alignment: .top, spacing: 16) {
-                Image(systemName: "safari").font(.ui(19)).foregroundStyle(.white)
-                    .frame(width: 44, height: 44).background(Theme.button, in: Circle())
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Set your bearings first").font(.ui(16, weight: .semibold)).foregroundStyle(Theme.ink)
-                    Text("Habits stick when they serve something bigger. Ten minutes in the Compass maps where you are, where you’re heading, and the one habit that starts the path.")
-                        .font(.ui(13.5)).foregroundStyle(Theme.ink2).multilineTextAlignment(.leading)
-                    Text("Open the Compass →").font(.ui(13, weight: .semibold)).foregroundStyle(Theme.gold).padding(.top, 4)
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "safari").font(.ui(16)).foregroundStyle(.white)
+                    .frame(width: 36, height: 36).background(Theme.button, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Set your bearings first").font(.ui(14.5, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Text("Map your values and goals in the Compass.")
+                        .font(.ui(12.5)).foregroundStyle(Theme.ink2).multilineTextAlignment(.leading)
                 }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.ui(12, weight: .semibold)).foregroundStyle(Theme.faint)
             }
-            .padding(20)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
     }
 
     private func pausedSection(_ paused: [Habit]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Eyebrow("Paused · \(paused.count)")
-            ForEach(paused) { h in
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(h.title).font(.ui(14, weight: .medium)).foregroundStyle(Theme.ink2).lineLimit(1)
-                        Text("Resting — no votes owed, no streak lost.").font(.ui(12)).foregroundStyle(Theme.faint)
+            disclosureHeader("Paused · \(paused.count)", expanded: $showPaused)
+                .padding(.horizontal, 4)
+            if showPaused {
+                ForEach(paused) { h in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(TodayState.shortName(h.title)).font(.ui(14, weight: .medium)).foregroundStyle(Theme.ink2).lineLimit(1)
+                            Text("Resting — no votes owed, no streak lost.").font(.ui(12)).foregroundStyle(Theme.faint)
+                        }
+                        Spacer()
+                        Button {
+                            do {
+                                try DailyLoop.setPaused(h, false, ctx: ctx)
+                                toasts.show("Welcome back — this habit’s live again.")
+                                replan()
+                            } catch { toasts.error("Could not resume this habit") }
+                        } label: {
+                            Label("Resume", systemImage: "play.circle").font(.ui(13, weight: .semibold))
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.ink)
                     }
-                    Spacer()
-                    Button {
-                        do {
-                            try DailyLoop.setPaused(h, false, ctx: ctx)
-                            toasts.show("Welcome back — this habit’s live again.")
-                            replan()
-                        } catch { toasts.error("Could not resume this habit") }
-                    } label: {
-                        Label("Resume", systemImage: "play.circle").font(.ui(13, weight: .semibold))
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
             }
         }
-        .padding(.top, 18)
+        .padding(.top, 6)
     }
 
     private func replan() { now = Date() }
