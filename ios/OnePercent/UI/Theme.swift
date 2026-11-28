@@ -32,28 +32,31 @@ enum Theme {
     static let rest = Color(nsColor: .tertiarySystemFill)
     static let button = accent
     static let buttonText = Color.white
+    static let onStatus = Color.white
     static let breakAccent = Color(nsColor: .systemIndigo)
 
     #else
-    static let bg = dynamic(0xEEEEEC, 0x121210)
-    static let card = dynamic(0xFFFFFF, 0x1D1C19)
-    static let panel = dynamic(0xF6F3ED, 0x272520)
-    static let line = dynamic(0xECE9E2, 0x2F2D28)
-    static let ink = dynamic(0x1B1A17, 0xF2EFE8)
-    static let ink2 = dynamic(0x6F6B62, 0xBDB8AE)
-    static let muted = dynamic(0x8C887F, 0x938E84)
-    static let faint = dynamic(0xA6A199, 0x77736B)
-    static let accent = dynamic(0xB8714C, 0xD08A63)
+    static let bg = dynamic(0xEEEEEC, 0x121210, highLight: 0xF5F5F3, highDark: 0x0A0A08)
+    static let card = dynamic(0xFFFFFF, 0x1D1C19, highLight: 0xFFFFFF, highDark: 0x161512)
+    static let panel = dynamic(0xF6F3ED, 0x272520, highLight: 0xF2EEE6, highDark: 0x22201B)
+    static let line = dynamic(0xE2DED5, 0x35332D, highLight: 0xB8B3A8, highDark: 0x57544C)
+    static let ink = dynamic(0x1B1A17, 0xF2EFE8, highLight: 0x000000, highDark: 0xFFFFFF)
+    static let ink2 = dynamic(0x57534B, 0xC8C3B9, highLight: 0x2E2C27, highDark: 0xE8E4DB)
+    static let muted = dynamic(0x635F57, 0xA6A197, highLight: 0x3D3A34, highDark: 0xD2CDC3)
+    static let faint = dynamic(0x6D6960, 0x979288, highLight: 0x4A4740, highDark: 0xBDB8AE)
+    static let accent = dynamic(0x9A5430, 0xDC976F, highLight: 0x7A3D1E, highDark: 0xF0AE86)
     static let accentSoft = dynamic(0xFBF4EE, 0x33261E)
-    static let green = dynamic(0x2F9E6E, 0x3DB884)
-    static let red = dynamic(0xC84B31, 0xE0664B)
+    static let green = dynamic(0x1E7A50, 0x42C48C, highLight: 0x145E3C, highDark: 0x5EE0A8)
+    static let red = dynamic(0xB53A21, 0xEA755B, highLight: 0x912812, highDark: 0xFF937A)
     static let redSoft = dynamic(0xFCF8F7, 0x2E1E1A)
-    static let amber = dynamic(0xE0A93E, 0xE8B54F)
-    static let gold = dynamic(0x8A6B3F, 0xC9A472)
-    static let rest = dynamic(0xE7E3DB, 0x3A3832)
+    static let amber = dynamic(0x8E5F06, 0xF0BC55, highLight: 0x6E4802, highDark: 0xFFD275)
+    static let gold = dynamic(0x7C5E33, 0xD4AF7A, highLight: 0x5C4320, highDark: 0xEAC896)
+    static let rest = dynamic(0xE0DCD3, 0x3A3832, highLight: 0xC6C1B6, highDark: 0x524F47)
     static let button = dynamic(0x1B1A17, 0xF2EFE8)
     static let buttonText = dynamic(0xFFFFFF, 0x1B1A17)
-    static let breakAccent = dynamic(0x5C6BC0, 0x8592D8)
+    /// High-contrast foreground on green/amber status fills.
+    static let onStatus = dynamic(0xFFFFFF, 0x121210)
+    static let breakAccent = dynamic(0x4A59B0, 0x96A3E6, highLight: 0x36438F, highDark: 0xB5BFF5)
     #endif
 
     /// The "Paused" badge — muted violet, with a dark-mode pair.
@@ -76,9 +79,15 @@ enum Theme {
 
     // Nonisolated on purpose: SwiftUI resolves dynamic colours on its render
     // thread, and a main-actor closure there traps at runtime.
-    nonisolated private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
+    nonisolated private static func dynamic(_ light: UInt32, _ dark: UInt32, highLight: UInt32? = nil, highDark: UInt32? = nil) -> Color {
         #if os(iOS)
-        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
+        Color(uiColor: UIColor { traits in
+            let high = traits.accessibilityContrast == .high
+            if traits.userInterfaceStyle == .dark {
+                return UIColor(hex: high ? (highDark ?? dark) : dark)
+            }
+            return UIColor(hex: high ? (highLight ?? light) : light)
+        })
         #else
         Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: dark) : NSColor(hex: light) })
         #endif
@@ -111,16 +120,32 @@ extension PlatformColor {
 }
 
 extension Font {
-    /// A fixed point size, scaled for the platform. The screens were sized for
-    /// a phone; a Mac app's body text is 13pt, not 15, so the Mac draws every
-    /// size about an eighth smaller. The iPhone gets exactly what's written.
+    /// Dynamic Type on iPhone (mapped to Apple's semantic text styles so every
+    /// screen scales with the user's preferred text size); compact fixed scale
+    /// on macOS.
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
         #if os(macOS)
         .system(size: (size * 0.88).rounded(), weight: weight, design: design)
         #else
-        .system(size: size, weight: weight, design: design)
+        .system(Self.textStyle(for: size), design: design, weight: weight)
         #endif
     }
+
+    #if os(iOS)
+    private static func textStyle(for size: CGFloat) -> Font.TextStyle {
+        switch size {
+        case ..<11: return .caption2
+        case 11..<12.5: return .caption
+        case 12.5..<13.5: return .footnote
+        case 13.5..<15.5: return .subheadline
+        case 15.5..<17.5: return .body
+        case 17.5..<20.5: return .title3
+        case 20.5..<24.5: return .title2
+        case 24.5..<31: return .title
+        default: return .largeTitle
+        }
+    }
+    #endif
 
     /// Headings in New York on the iPhone, as on the web. The Mac uses the
     /// system face throughout, as Mac apps do.
@@ -171,8 +196,10 @@ struct Eyebrow: View {
         #if os(macOS)
         // Mac section headers are sentence case, not tracked capitals.
         Text(text).font(.ui(13, weight: .semibold)).foregroundStyle(color == Theme.faint ? Theme.ink2 : color)
+            .accessibilityAddTraits(.isHeader)
         #else
         Text(text.uppercased()).font(.eyebrow).tracking(1.6).foregroundStyle(color)
+            .accessibilityAddTraits(.isHeader)
         #endif
     }
 }

@@ -222,6 +222,7 @@ struct ArchitectView: View {
             .pickerStyle(.segmented).labelsHidden()
 
             if d.scheduleType == "days" {
+                let dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
                 HStack(spacing: 6) {
                     ForEach(0..<7, id: \.self) { i in
                         let on = d.days.contains(i)
@@ -232,6 +233,8 @@ struct ArchitectView: View {
                                 .background(on ? Theme.button : Theme.panel, in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(dayNames[i])
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
                 .sensoryFeedback(.selection, trigger: d.days)
@@ -244,6 +247,8 @@ struct ArchitectView: View {
                                 .background(d.timesPerWeek == n ? Theme.button : Theme.panel, in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("\(n) \(n == 1 ? "time" : "times") per week")
+                        .accessibilityAddTraits(d.timesPerWeek == n ? .isSelected : [])
                     }
                 }
                 Text("\(d.timesPerWeek)× a week, any days. Pressure only shows once the week runs short.")
@@ -420,6 +425,7 @@ struct ArchitectView: View {
                                         d.extraPhases.removeAll { $0.id == step.id }
                                     } label: { Image(systemName: "trash") }
                                     .foregroundStyle(Theme.faint)
+                                    .accessibilityLabel("Remove upcoming step")
                                 }
                                 Field(breaking ? (taper ? "Daily cap (in words)" : "Milestone") : "Daily target") {
                                     TextField("Walk 25 mins on the treadmill", text: $step.targetText, axis: .vertical)
@@ -458,7 +464,9 @@ struct ArchitectView: View {
                                 InlineField(prefix: "If", placeholder: "the day gets away from me", text: $d.setbacks[i].obstacle)
                                 InlineField(prefix: "then I will", placeholder: "do the 2-minute version before bed", text: $d.setbacks[i].plan)
                             }
-                            Button(role: .destructive) { d.setbacks.remove(at: i) } label: { Image(systemName: "trash") }.foregroundStyle(Theme.faint)
+                            Button(role: .destructive) { d.setbacks.remove(at: i) } label: { Image(systemName: "trash") }
+                                .foregroundStyle(Theme.faint)
+                                .accessibilityLabel("Remove setback plan")
                         }
                         .padding(12).background(Theme.bg, in: RoundedRectangle(cornerRadius: 12))
                     }

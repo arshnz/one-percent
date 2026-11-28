@@ -62,87 +62,108 @@ struct HabitRowView: View {
     var body: some View {
         HStack(spacing: 10) {
             // Left + center body: tap opens the full detail sheet.
-            Button { onOpenDetail(h) } label: {
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(accent)
-                        .frame(width: 3.5)
-                        .padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Button { onOpenDetail(h) } label: {
+                    HStack(spacing: 10) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(accent)
+                            .frame(width: 3.5)
+                            .padding(.vertical, 2)
+                            .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
-                            if h.isAnchor {
-                                Image(systemName: "pin.fill")
-                                    .font(.ui(9.5, weight: .semibold))
-                                    .foregroundStyle(Theme.accent)
-                            } else if breaking {
-                                Image(systemName: "shield.fill")
-                                    .font(.ui(10))
-                                    .foregroundStyle(accent)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                if h.isAnchor {
+                                    Image(systemName: "pin.fill")
+                                        .font(.ui(9.5, weight: .semibold))
+                                        .foregroundStyle(Theme.accent)
+                                        .accessibilityHidden(true)
+                                } else if breaking {
+                                    Image(systemName: "shield.fill")
+                                        .font(.ui(10))
+                                        .foregroundStyle(accent)
+                                        .accessibilityHidden(true)
+                                }
+                                Text(TodayState.shortName(h.title))
+                                    .font(.serif(16.5))
+                                    .foregroundStyle(done ? Theme.muted : Theme.ink)
+                                    .strikethrough(done, color: Theme.faint)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                if h.healthMetric != nil {
+                                    Image(systemName: "heart.fill")
+                                        .font(.ui(10))
+                                        .foregroundStyle(Theme.faint)
+                                        .accessibilityHidden(true)
+                                }
                             }
-                            Text(TodayState.shortName(h.title))
-                                .font(.serif(16.5))
-                                .foregroundStyle(done ? Theme.muted : Theme.ink)
-                                .strikethrough(done, color: Theme.faint)
+
+                            Text(subtitle)
+                                .font(.ui(12.5))
+                                .foregroundStyle(relapsedToday ? Theme.red : Theme.muted)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
-                            if h.healthMetric != nil {
-                                Image(systemName: "heart.fill")
-                                    .font(.ui(10))
-                                    .foregroundStyle(Theme.faint)
-                            }
-                        }
 
-                        Text(subtitle)
-                            .font(.ui(12.5))
-                            .foregroundStyle(relapsedToday ? Theme.red : Theme.muted)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-
-                        if !done, let when = whenInfo {
-                            HStack(spacing: 4) {
-                                Image(systemName: when.icon)
-                                    .font(.ui(10))
-                                Text(when.text)
-                                    .font(.ui(11.5, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(Theme.faint)
-                            .padding(.top, 1)
-                        }
-
-                        if hasBadges {
-                            HStack(spacing: 6) {
-                                if danger {
-                                    pill("Never miss twice", fg: Theme.red, bg: Theme.redSoft)
+                            if !done, let when = whenInfo {
+                                HStack(spacing: 4) {
+                                    Image(systemName: when.icon)
+                                        .font(.ui(10))
+                                        .accessibilityHidden(true)
+                                    Text(when.text)
+                                        .font(.ui(11.5, weight: .medium))
+                                        .lineLimit(1)
                                 }
-                                if checkDue {
-                                    Button { sheet = .check } label: {
-                                        HStack(spacing: 3) {
-                                            Image(systemName: "sparkles").font(.ui(9.5))
-                                            Text("Check ready")
-                                        }
-                                        .font(.ui(10.5, weight: .semibold))
-                                        .foregroundStyle(Theme.accent)
-                                        .padding(.horizontal, 7).padding(.vertical, 3)
-                                        .background(Theme.accentSoft, in: Capsule())
+                                .foregroundStyle(Theme.faint)
+                                .padding(.top, 1)
+                            }
+
+                            if danger || (wp != nil && !done && (wp?.remaining ?? 0) > 0) {
+                                HStack(spacing: 6) {
+                                    if danger {
+                                        pill("Never miss twice", fg: Theme.red, bg: Theme.redSoft)
                                     }
-                                    .buttonStyle(.plain)
+                                    if let wp, !done, wp.remaining > 0 {
+                                        Text(wp.obligatedToday ? "\(wp.hits)/\(wp.quota) · due today" : "\(wp.hits)/\(wp.quota) this week")
+                                            .font(.ui(10.5, weight: .medium))
+                                            .foregroundStyle(wp.obligatedToday ? Theme.red : Theme.faint)
+                                    }
                                 }
-                                if let wp, !done, wp.remaining > 0 {
-                                    Text(wp.obligatedToday ? "\(wp.hits)/\(wp.quota) · due today" : "\(wp.hits)/\(wp.quota) this week")
-                                        .font(.ui(10.5, weight: .medium))
-                                        .foregroundStyle(wp.obligatedToday ? Theme.red : Theme.faint)
-                                }
+                                .padding(.top, 2)
                             }
-                            .padding(.top, 2)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(rowAccessibilityLabel)
+                .accessibilityHint("Double-tap for habit details")
+                .accessibilityActions {
+                    if !done && !relapsedToday && !taper {
+                        Button(breaking ? "Log 2-minute resist" : "Log fail-safe") { complete(failSafe: true) }
+                    }
+                    Button(h.isAnchor ? "Unpin anchor" : "Make anchor") { toggleAnchor() }
+                    if let onEdit { Button("Edit habit") { onEdit(h) } }
+                }
+
+                // Separate sibling button (never nested inside the row Button) so
+                // VoiceOver focuses and activates Automaticity Check cleanly.
+                if checkDue {
+                    Button { sheet = .check } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles").font(.ui(10)).accessibilityHidden(true)
+                            Text("Automaticity Check ready")
+                        }
+                        .font(.ui(11, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Theme.accentSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 14)
+                }
             }
-            .buttonStyle(.plain)
 
             trailingControl
         }
@@ -171,8 +192,17 @@ struct HabitRowView: View {
 
     // MARK: Subtitle, Timing & Badges
 
-    private var hasBadges: Bool {
-        danger || checkDue || (wp != nil && !done && (wp?.remaining ?? 0) > 0)
+    private var rowAccessibilityLabel: String {
+        var parts: [String] = []
+        if h.isAnchor { parts.append("Anchor") }
+        parts.append(TodayState.shortName(h.title))
+        parts.append(subtitle)
+        if !done, let when = whenInfo { parts.append(when.text) }
+        if danger { parts.append("Never miss twice") }
+        if let wp, !done, wp.remaining > 0 {
+            parts.append(wp.obligatedToday ? "\(wp.hits) of \(wp.quota) this week, due today" : "\(wp.hits) of \(wp.quota) this week")
+        }
+        return parts.joined(separator: ", ")
     }
 
     /// When during the day this habit happens (cue time/routine/place, with
@@ -254,14 +284,14 @@ struct HabitRowView: View {
             Button { clear(today) } label: {
                 Image(systemName: votedFailSafe ? "bolt.fill" : "checkmark")
                     .font(.ui(14, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onStatus)
                     .frame(width: 36, height: 36)
                     .background(votedFailSafe ? Theme.amber : Theme.green, in: Circle())
             }
             .buttonStyle(.plain)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
-            .accessibilityLabel("Undo today’s vote")
+            .accessibilityLabel("Undo today’s vote for \(TodayState.shortName(h.title))")
         } else if relapsedToday {
             Button { clear(today) } label: {
                 Image(systemName: "xmark")

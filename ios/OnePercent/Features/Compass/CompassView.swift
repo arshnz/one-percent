@@ -339,6 +339,8 @@ private struct DomainCard: View {
                                 .background(latest?.score == n ? Theme.button : Theme.panel, in: RoundedRectangle(cornerRadius: 10))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Rate \(domain.name) \(n) out of 5")
+                        .accessibilityAddTraits(latest?.score == n ? .isSelected : [])
                     }
                 }
                 .sensoryFeedback(.selection, trigger: latest?.score)
@@ -433,6 +435,7 @@ private struct GoalEditor: View {
                 } label: {
                     Image(systemName: "ellipsis").font(.ui(14)).foregroundStyle(Theme.faint).frame(width: 28, height: 28)
                 }
+                .accessibilityLabel("Goal options")
             }
             HStack(spacing: 10) {
                 Menu {
@@ -547,7 +550,9 @@ private struct HowYouWorkCard: View {
                             TextField("Why it stuck", text: $sticky[i].whyItStuck)
                         }
                         .font(.ui(14))
-                        Button { sticky.remove(at: i) } label: { Image(systemName: "trash") }.foregroundStyle(Theme.faint)
+                        Button { sticky.remove(at: i) } label: { Image(systemName: "trash") }
+                            .foregroundStyle(Theme.faint)
+                            .accessibilityLabel("Remove sticky habit")
                     }
                     .padding(10).background(Theme.bg, in: RoundedRectangle(cornerRadius: 10))
                 }
@@ -714,6 +719,7 @@ struct SnapshotsSheet: View {
                                 Button("Restore…", systemImage: "arrow.uturn.backward") { confirmRestore = s }
                                 Button("Delete…", systemImage: "trash", role: .destructive) { confirmDelete = s }
                             } label: { Image(systemName: "ellipsis.circle") }
+                            .accessibilityLabel("Snapshot options for \(s.label ?? "Untitled")")
                         }
                     }
                 }

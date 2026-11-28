@@ -101,66 +101,71 @@ struct TodayWidgetView: View {
                 eyebrow("Today")
                 Spacer()
                 if day.rows.isEmpty {
-                    Text("Nothing due").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                    Text("Nothing due").font(.system(.caption, weight: .medium)).foregroundStyle(Palette.muted)
                 } else if day.votesLeft == 0 {
-                    Label("All votes cast", systemImage: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.green)
+                    Label("All votes cast", systemImage: "checkmark").font(.system(.caption, weight: .semibold)).foregroundStyle(Palette.green)
                 } else {
                     Text("\(day.votesLeft) \(day.votesLeft == 1 ? "vote" : "votes") left")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.accent)
+                        .font(.system(.caption, weight: .semibold)).foregroundStyle(Palette.accent)
                 }
             }
             .padding(.bottom, family == .systemLarge ? 12 : 8)
 
             if day.rows.isEmpty {
                 Text("A rest day. No votes owed.")
-                    .font(.system(size: 15, design: .serif)).foregroundStyle(Palette.ink2)
+                    .font(.system(.subheadline, design: .serif)).foregroundStyle(Palette.ink2)
             }
             VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 8) {
                 ForEach(shown) { row($0) }
                 if overflow {
                     Text("+\(day.rows.count - shown.count) more")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                        .font(.system(.caption, weight: .medium)).foregroundStyle(Palette.muted)
                         .padding(.leading, 13)
                 }
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private func row(_ r: WidgetSnapshot.Row) -> some View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 1.5).fill(Color(hex: r.accent)).frame(width: 3, height: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     if r.isAnchor {
-                        Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.accent)
+                        Image(systemName: "pin.fill").font(.system(.caption2)).foregroundStyle(Palette.accent)
+                            .accessibilityHidden(true)
                     }
                     Text(r.title)
-                        .font(.system(size: 13.5, weight: .medium, design: .serif))
+                        .font(.system(.subheadline, design: .serif, weight: .medium))
                         .foregroundStyle(r.done ? Palette.muted : Palette.ink)
                         .strikethrough(r.done, color: Palette.faint)
                         .lineLimit(1)
                 }
                 if r.action != r.title {
                     Text(r.status == "failsafe" ? "Fail-safe · still counts" : r.action)
-                        .font(.system(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(1)
+                        .font(.system(.caption)).foregroundStyle(Palette.muted).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
             if r.optionalToday && !r.done {
-                Text("optional").font(.system(size: 10.5)).foregroundStyle(Palette.faint)
+                Text("optional").font(.system(.caption2)).foregroundStyle(Palette.faint)
             }
             if r.isTaper && !r.done {
                 statusIcon(r).font(.system(size: 18)).frame(width: 28, height: 28)
+                    .accessibilityLabel("Open app to log count for \(r.title)")
             } else {
                 Button(intent: ToggleHabitVoteIntent(habitUid: r.uid)) {
                     statusIcon(r)
                         .font(.system(size: 20))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(r.done ? "Undo vote for \(r.title)" : "Cast vote for \(r.title)")
             }
         }
     }
@@ -175,21 +180,22 @@ struct TodayWidgetView: View {
     }
 
     private func eyebrow(_ s: String) -> some View {
-        Text(s.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(1.6).foregroundStyle(Palette.faint)
+        Text(s.uppercased()).font(.system(.caption2, weight: .semibold)).tracking(1.6).foregroundStyle(Palette.faint)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
-// MARK: Colours — the app's Theme, light and dark.
+// MARK: Colours — the app's WCAG AA Theme, light and dark.
 
 enum Palette {
     static let bg = dynamic(0xFFFFFF, 0x1D1C19)
     static let ink = dynamic(0x1B1A17, 0xF2EFE8)
-    static let ink2 = dynamic(0x6F6B62, 0xBDB8AE)
-    static let muted = dynamic(0x8C887F, 0x938E84)
-    static let faint = dynamic(0xA6A199, 0x77736B)
-    static let accent = dynamic(0xB8714C, 0xD08A63)
-    static let green = dynamic(0x2F9E6E, 0x3DB884)
-    static let red = dynamic(0xC84B31, 0xE0664B)
+    static let ink2 = dynamic(0x57534B, 0xC8C3B9)
+    static let muted = dynamic(0x635F57, 0xA6A197)
+    static let faint = dynamic(0x6D6960, 0x979288)
+    static let accent = dynamic(0x9A5430, 0xDC976F)
+    static let green = dynamic(0x1E7A50, 0x42C48C)
+    static let red = dynamic(0xB53A21, 0xEA755B)
 
     private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })

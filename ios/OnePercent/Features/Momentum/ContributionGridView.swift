@@ -27,12 +27,15 @@ struct ContributionGridView: View {
                 .foregroundStyle(Theme.faint)
                 .accessibilityLabel("Show full lifetime activity")
             }
-            GridBody(cells: rangeDays >= cells.count ? cells : Array(cells.suffix(rangeDays)), selected: $selected)
+            let shown = rangeDays >= cells.count ? cells : Array(cells.suffix(rangeDays))
+            GridBody(cells: shown, selected: $selected, exposeCells: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Self.summary(shown))
             if let c = selected { Text(Self.describe(c)).font(.ui(12)).foregroundStyle(Theme.ink2).transition(.opacity) }
         }
         .sheet(isPresented: $expanded) {
             NavigationStack {
-                ScrollView { GridBody(cells: cells, selected: $selected).padding() }
+                ScrollView { GridBody(cells: cells, selected: $selected, exposeCells: true).padding() }
                     .navigationTitle("Full lifetime activity")
                     .inlineTitle()
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { expanded = false } } }
@@ -40,6 +43,16 @@ struct ContributionGridView: View {
             .presentationDetents([.medium, .large])
             .macSheet(width: 720, height: 520)
         }
+    }
+
+    static func summary(_ cells: [MomentumData.Cell]) -> String {
+        let votes = cells.filter { $0.count > 0 && $0.status != "failsafe" }.count
+        let failsafes = cells.filter { $0.count > 0 && $0.status == "failsafe" }.count
+        let misses = cells.filter { $0.count == 0 && $0.scheduled }.count
+        var parts = ["Last \(cells.count) days: \(votes) \(votes == 1 ? "vote" : "votes")"]
+        if failsafes > 0 { parts.append("\(failsafes) fail-safe") }
+        parts.append("\(misses) missed")
+        return parts.joined(separator: ", ")
     }
 
     static func describe(_ c: MomentumData.Cell) -> String {
@@ -56,6 +69,7 @@ struct ContributionGridView: View {
 private struct GridBody: View {
     let cells: [MomentumData.Cell]
     @Binding var selected: MomentumData.Cell?
+    let exposeCells: Bool
 
     private let size: CGFloat = 14
     private let gap: CGFloat = 2
@@ -90,6 +104,8 @@ private struct GridBody: View {
                                     cell(c)
                                         .onTapGesture { selected = selected?.date == c.date ? nil : c }
                                         .overlay { if selected?.date == c.date { RoundedRectangle(cornerRadius: 3).stroke(Theme.accent, lineWidth: 1.5) } }
+                                        .accessibilityLabel(exposeCells ? ContributionGridView.describe(c) : "")
+                                        .accessibilityAddTraits(exposeCells ? .isButton : [])
                                 } else {
                                     Color.clear.frame(width: size, height: size)
                                 }

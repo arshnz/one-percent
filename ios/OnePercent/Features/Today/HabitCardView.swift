@@ -267,7 +267,7 @@ struct HabitCardView: View {
 
     private var votedZone: some View {
         VStack(spacing: 0) {
-            Image(systemName: "checkmark").font(.ui(22, weight: .bold)).foregroundStyle(.white)
+            Image(systemName: "checkmark").font(.ui(22, weight: .bold)).foregroundStyle(Theme.onStatus)
                 .frame(width: 52, height: 52).background(Theme.green, in: Circle())
                 .shadow(color: Theme.green.opacity(0.3), radius: 8, y: 6)
                 .padding(.bottom, 14)

@@ -245,9 +245,10 @@ struct LaunchpadView: View {
         VStack(spacing: 10) {
             Image(systemName: "checkmark")
                 .font(.ui(18, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onStatus)
                 .frame(width: 42, height: 42)
                 .background(Theme.green, in: Circle())
+                .accessibilityHidden(true)
             Text("All votes cast today")
                 .font(.serif(19))
                 .foregroundStyle(Theme.ink)
@@ -297,6 +298,7 @@ struct LaunchpadView: View {
                 Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
                     .font(.ui(10, weight: .semibold))
                     .foregroundStyle(Theme.faint)
+                    .accessibilityHidden(true)
                 Eyebrow(title)
                 Spacer()
             }
@@ -304,6 +306,9 @@ struct LaunchpadView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
+        .accessibilityHint("Double-tap to \(expanded.wrappedValue ? "collapse" : "expand")")
     }
 
     private func compassNudge(_ open: @escaping () -> Void) -> some View {

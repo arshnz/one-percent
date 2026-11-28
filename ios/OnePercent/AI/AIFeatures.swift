@@ -168,6 +168,7 @@ struct CoachChatView: View {
                     Button("Rename", systemImage: "pencil") { newTitle = conversation.title; renaming = true }
                     Button("Delete chat", systemImage: "trash", role: .destructive) { confirmDelete = true }
                 } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("Chat options")
             }
         }
         .alert("Rename chat", isPresented: $renaming) {
@@ -201,6 +202,7 @@ struct CoachChatView: View {
                 }
                 .disabled(input.trimmed.isEmpty || busy)
                 .opacity(input.trimmed.isEmpty || busy ? 0.4 : 1)
+                .accessibilityLabel("Send")
             }
             HStack {
                 AIStatusBadge()
@@ -443,7 +445,9 @@ struct CompassAIHelper: View {
                 HStack {
                     Label("Talk it through", systemImage: "message").font(.ui(13, weight: .semibold)).foregroundStyle(Theme.ink2)
                     Spacer()
-                    Button { open = false } label: { Image(systemName: "xmark") }.foregroundStyle(Theme.faint)
+                    Button { open = false } label: { Image(systemName: "xmark") }
+                        .foregroundStyle(Theme.faint)
+                        .accessibilityLabel("Close Compass helper")
                 }
                 GuidedChatView(messages: $messages, modelName: "Compass", system: system)
                 HStack {
@@ -452,6 +456,7 @@ struct CompassAIHelper: View {
                         .disabled(!messages.contains { $0.role == "user" } || pulling)
                     Button { handOff = extractHandOff() } label: { Image(systemName: "arrow.up.forward.app") }
                         .buttonStyle(SecondaryButtonStyle()).frame(width: 60)
+                        .accessibilityLabel("Hand off Compass to another AI")
                 }
                 Text("Adds new values, goals and ratings from this chat. Nothing you’ve already filled in is changed.").font(.ui(12)).foregroundStyle(Theme.faint)
             }

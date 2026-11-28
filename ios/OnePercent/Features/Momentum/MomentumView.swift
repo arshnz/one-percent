@@ -362,8 +362,11 @@ struct Sparkline: View {
                 .chartXAxis(.hidden).chartYAxis(.hidden)
                 .chartYScale(domain: (actual.map(\.value).min()!)...(max(actual.map(\.value).max()!, actual.map(\.value).min()! + 0.0001)))
                 .frame(height: 22)
+                .accessibilityHidden(true)
                 Text(Compound.format(actual.last!.value)).font(.ui(14, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.ink)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Habit multiplier \(Compound.format(actual.last!.value))")
         }
     }
 }
@@ -424,6 +427,8 @@ struct MeasuredSeriesView: View {
             .chartYScale(domain: 1...5)
             .chartYAxis { AxisMarks(values: [1, 3, 5]) }
             .frame(height: 130)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Automaticity scores across \(lines.count) \(lines.count == 1 ? "habit" : "habits")")
         }
         .padding(16)
         .card()
@@ -452,6 +457,8 @@ struct MeasuredSeriesView: View {
             .chartXAxis(.hidden)
             .chartYAxis { AxisMarks(values: [0, 5, 10]) }
             .frame(height: 110)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Weekly ratings averaging \(String(format: "%.1f", avg)) out of 10 across \(ratings.count) weeks")
             HStack {
                 Text(DateText.formatted(slots.first!.0, "MMM yyyy")); Spacer(); Text(DateText.formatted(slots.last!.0, "MMM yyyy"))
             }

@@ -175,9 +175,19 @@ private struct PanelShell<Content: View>: View {
                     if let average { Text("avg \(average)").font(.ui(10)).foregroundStyle(Theme.faint) }
                 }
             }
-            content.frame(height: 150)
+            content
+                .frame(height: 150)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(chartSummary)
         }
         .padding(16).card()
+    }
+
+    private var chartSummary: String {
+        var parts = ["\(title) chart"]
+        if let latest { parts.append("latest \(latest)") }
+        if let average { parts.append("average \(average)") }
+        return parts.joined(separator: ", ")
     }
 }
 

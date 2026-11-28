@@ -15,7 +15,7 @@ struct CheckInCardView: View {
     @Query private var checkIns: [CheckIn]
     @State private var open = false
 
-    private let green = Color(hex: 0x2F9E6E)
+    private var green: Color { Theme.green }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -80,7 +80,7 @@ struct CheckInSheet: View {
     @State private var sweep: [String: (reasons: [String], note: String)] = [:]
     @State private var savedMisses: Set<String> = []
 
-    private let green = Color(hex: 0x2F9E6E)
+    private var green: Color { Theme.green }
     private var tz: String { profiles.first?.timezone ?? TimeZone.current.identifier }
 
     var body: some View {
@@ -147,10 +147,12 @@ struct CheckInSheet: View {
                             Button { draft.rating = on ? nil : n } label: {
                                 Text("\(n)").font(.ui(14, weight: .semibold))
                                     .frame(maxWidth: .infinity, minHeight: 36)
-                                    .foregroundStyle(on ? .white : Theme.ink)
+                                    .foregroundStyle(on ? Theme.onStatus : Theme.ink)
                                     .background(on ? green : Theme.panel, in: RoundedRectangle(cornerRadius: 8))
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Rate week \(n) out of 10")
+                            .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }
                     .sensoryFeedback(.selection, trigger: draft.rating)

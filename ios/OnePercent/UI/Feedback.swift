@@ -16,6 +16,7 @@ import SwiftUI
 
     private func present(_ t: Toast) {
         withAnimation(.spring(duration: 0.3)) { current = t }
+        AccessibilityNotification.Announcement(t.text).post()
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3.2))
             if current?.id == t.id { withAnimation(.easeOut(duration: 0.25)) { current = nil } }

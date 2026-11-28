@@ -243,20 +243,22 @@ struct Stepper3: View {
 
     var body: some View {
         HStack(spacing: 22) {
-            round("minus") { value = max(0, value - 1) }
+            round("minus", label: "Decrease count") { value = max(0, value - 1) }
             Text("\(value)").font(.serif(32)).foregroundStyle(Theme.ink).frame(minWidth: 44).monospacedDigit()
-            round("plus") { value = min(1000, value + 1) }
+                .accessibilityLabel("Count \(value)")
+            round("plus", label: "Increase count") { value = min(1000, value + 1) }
         }
         .sensoryFeedback(.selection, trigger: value)
     }
 
-    private func round(_ icon: String, _ action: @escaping () -> Void) -> some View {
+    private func round(_ icon: String, label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.ui(17, weight: .medium)).foregroundStyle(Theme.ink)
                 .frame(width: 44, height: 44).background(Theme.card, in: Circle())
                 .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 

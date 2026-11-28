@@ -33,6 +33,7 @@ struct InsightsCardView: View {
                 Spacer()
                 Button(refreshing ? "Reading…" : "Read my data") { refresh() }.font(.ui(13, weight: .medium)).disabled(refreshing || !AIEngine.status.isAvailable)
                 Button { if let p = profile { handOff = Insights.handOff(ctx, tz: p.timezone) } } label: { Image(systemName: "arrow.up.forward.app") }
+                    .accessibilityLabel("Hand off insights to another AI")
             }
             .padding(16).card()
             .sheet(item: $handOff) { h in HandOffSheet(handOff: h) { save($0) } }
