@@ -26,6 +26,7 @@ import SwiftUI
 
 struct ToastOverlay: ViewModifier {
     @Environment(Toasts.self) private var toasts
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
@@ -40,7 +41,7 @@ struct ToastOverlay: ViewModifier {
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 .onTapGesture { toasts.current = nil }
             }
         }
@@ -55,6 +56,8 @@ extension View {
 struct ConfettiBurst: View {
     let trigger: Int
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private struct Piece {
         let angle: Double, speed: Double, spin: Double, color: Color, size: CGSize
     }
@@ -65,9 +68,9 @@ struct ConfettiBurst: View {
     private let colors = [Color(hex: 0x2F2F2C), Color(hex: 0x6E6E68), Color(hex: 0xAEAEA7), Color(hex: 0x3F6B4D), Color(hex: 0xB8714C)]
 
     var body: some View {
-        TimelineView(.animation(paused: start == nil)) { tl in
+        TimelineView(.animation(paused: start == nil || reduceMotion)) { tl in
             Canvas { ctx, size in
-                guard let start else { return }
+                guard !reduceMotion, let start else { return }
                 let t = tl.date.timeIntervalSince(start)
                 guard t < duration else { return }
                 let origin = CGPoint(x: size.width / 2, y: size.height * 0.55)
@@ -83,7 +86,9 @@ struct ConfettiBurst: View {
             }
         }
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
         .onChange(of: trigger) {
+            guard !reduceMotion else { return }
             pieces = (0..<90).map { _ in
                 // Upward cone, ~70° spread, like canvas-confetti's defaults.
                 Piece(

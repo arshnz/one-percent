@@ -133,7 +133,8 @@ struct CompassView: View {
             Divider()
             Button("Start fresh…", systemImage: "arrow.counterclockwise", role: .destructive) { confirmReset = true }
         } label: {
-            Image(systemName: "ellipsis.circle").font(.ui(17)).foregroundStyle(Theme.ink2).frame(width: 36, height: 36)
+            Image(systemName: "ellipsis.circle").font(.ui(17)).foregroundStyle(Theme.ink2)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("Compass options")
     }
@@ -433,7 +434,8 @@ private struct GoalEditor: View {
                         toasts.show("Shelved. Its habits keep running and move to Unassigned.")
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.ui(14)).foregroundStyle(Theme.faint).frame(width: 28, height: 28)
+                    Image(systemName: "ellipsis").font(.ui(14)).foregroundStyle(Theme.faint)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Goal options")
             }

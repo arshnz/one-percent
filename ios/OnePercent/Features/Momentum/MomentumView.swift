@@ -219,6 +219,8 @@ struct MomentumView: View {
                 .frame(width: 36, height: 36)
                 .background(Theme.card, in: Circle())
                 .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             #else
             Label("More", systemImage: "ellipsis.circle")
             #endif
@@ -327,6 +329,7 @@ private struct CompactHeatmapCard: View {
                         .foregroundStyle(Theme.faint)
                         .accessibilityHidden(true)
                 }
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

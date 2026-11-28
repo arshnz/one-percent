@@ -157,8 +157,10 @@ struct HabitRowView: View {
                         }
                         .font(.ui(11, weight: .semibold))
                         .foregroundStyle(Theme.accent)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
                         .background(Theme.accentSoft, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .padding(.leading, 14)
@@ -314,12 +316,14 @@ struct HabitRowView: View {
                     .frame(height: 36)
                     .background(Theme.panel, in: Capsule())
                     .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .padding(.trailing, 4)
             .accessibilityLabel("Log today’s count")
         } else if yesNo {
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 Button { logMiss() } label: {
                     Image(systemName: "xmark")
                         .font(.ui(12, weight: .semibold))
@@ -327,6 +331,8 @@ struct HabitRowView: View {
                         .frame(width: 34, height: 34)
                         .background(Theme.panel, in: Circle())
                         .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Not this time")
@@ -337,11 +343,12 @@ struct HabitRowView: View {
                         .foregroundStyle(Theme.buttonText)
                         .frame(width: 36, height: 36)
                         .background(Theme.button, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Yes")
             }
-            .padding(.trailing, 4)
         } else {
             Button { complete(failSafe: false) } label: {
                 Circle()

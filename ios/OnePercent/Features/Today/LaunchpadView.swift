@@ -7,6 +7,7 @@ struct LaunchpadView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var ctx
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Toasts.self) private var toasts
     @Query(sort: \Habit.createdAt) private var habits: [Habit]
     @Query private var logs: [HabitLog]
@@ -201,7 +202,7 @@ struct LaunchpadView: View {
                 .font(.ui(13.5))
             }
             Spacer()
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 Button { router.showCoach = true } label: {
                     Image(systemName: "sparkles")
                         .font(.ui(15, weight: .semibold))
@@ -209,6 +210,8 @@ struct LaunchpadView: View {
                         .frame(width: 38, height: 38)
                         .background(Theme.card, in: Circle())
                         .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Habit Coach")
@@ -220,6 +223,8 @@ struct LaunchpadView: View {
                             .frame(width: 38, height: 38)
                             .background(Theme.card, in: Circle())
                             .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Add a habit")
@@ -231,6 +236,8 @@ struct LaunchpadView: View {
                         .frame(width: 38, height: 38)
                         .background(Theme.card, in: Circle())
                         .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Settings")
@@ -292,7 +299,7 @@ struct LaunchpadView: View {
 
     private func disclosureHeader(_ title: String, expanded: Binding<Bool>) -> some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) { expanded.wrappedValue.toggle() }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { expanded.wrappedValue.toggle() }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
@@ -302,7 +309,7 @@ struct LaunchpadView: View {
                 Eyebrow(title)
                 Spacer()
             }
-            .padding(.vertical, 4)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

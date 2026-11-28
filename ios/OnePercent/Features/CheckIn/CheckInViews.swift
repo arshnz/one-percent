@@ -46,7 +46,7 @@ struct CheckInCardView: View {
                 }
             } label: {
                 Image(systemName: "xmark").font(.ui(12, weight: .semibold)).foregroundStyle(Theme.muted)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Dismiss the check-in")
         }

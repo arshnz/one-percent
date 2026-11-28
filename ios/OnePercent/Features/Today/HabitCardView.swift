@@ -130,7 +130,7 @@ struct HabitCardView: View {
                 .overlay(alignment: .trailing) {
                     Button { dismissBanner() } label: {
                         Image(systemName: "xmark").font(.ui(11, weight: .semibold)).foregroundStyle(Theme.red.opacity(0.7))
-                            .frame(width: 28, height: 28).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dismiss for today")
@@ -170,6 +170,7 @@ struct HabitCardView: View {
                         Image(systemName: h.isAnchor ? "pin.fill" : "pin").font(.ui(13))
                             .foregroundStyle(h.isAnchor ? Theme.accent : Theme.faint)
                             .frame(width: 32, height: 32).background(Theme.panel, in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(h.isAnchor ? "Stop being an anchor" : "Make this an anchor")
@@ -178,7 +179,9 @@ struct HabitCardView: View {
                     Button { onEdit(h) } label: {
                         Image(systemName: "pencil").font(.ui(13)).foregroundStyle(Theme.faint)
                             .frame(width: 32, height: 32).background(Theme.panel, in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Edit habit")
                 }
             }
@@ -663,8 +666,11 @@ struct LeadingSwitch: ToggleStyle {
                 configuration.label
                 Spacer(minLength: 0)
             }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
         .sensoryFeedback(.selection, trigger: configuration.isOn)
     }
 }

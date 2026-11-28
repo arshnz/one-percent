@@ -25,41 +25,52 @@ struct WeekStripView: View {
 
     var body: some View {
         let kinds = days.enumerated().map { kind($1, isToday: $0 == days.count - 1) }
-        HStack(alignment: .bottom, spacing: 10) {
+        HStack(alignment: .bottom, spacing: 4) {
             ForEach(Array(days.enumerated()), id: \.element.date) { i, d in
                 let k = kinds[i]
                 let isToday = i == days.count - 1
                 let canEdit = onEdit != nil && d.editable && !isToday
                 VStack(spacing: 4) {
                     dot(k, secondMiss: k == .miss && i > 0 && kinds[i - 1] == .miss)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Circle())
-                        .onTapGesture { if canEdit { onEdit?(d.date) } }
-                        .accessibilityLabel(label(d, k))
-                        .accessibilityAddTraits(canEdit ? .isButton : [])
+                        .frame(width: 24, height: 24)
                     Text(Self.letters[LocalDate.weekday(d.date)])
-                        .font(.ui(9, weight: .medium))
+                        .font(.ui(9.5, weight: isToday ? .semibold : .medium))
                         .foregroundStyle(isToday ? Theme.ink2 : Theme.faint)
                 }
+                .frame(minWidth: 38, minHeight: 44)
+                .contentShape(Rectangle())
+                .onTapGesture { if canEdit { onEdit?(d.date) } }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label(d, k))
+                .accessibilityHint(canEdit ? "Double-tap to edit this day" : "")
+                .accessibilityAddTraits(canEdit ? .isButton : [])
             }
         }
-        .padding(.top, 10)
+        .padding(.top, 8)
     }
 
     @ViewBuilder private func dot(_ k: Kind, secondMiss: Bool) -> some View {
-        let size: CGFloat = 11
+        let size: CGFloat = 15
         Group {
             switch k {
-            case .vote: Circle().fill(accent)
-            case .failsafe: Circle().fill(Theme.amber)
-            case .miss: Circle().fill(Theme.red)
-            case .open: Circle().strokeBorder(Theme.faint, lineWidth: 1.5)
-            case .rest: Circle().fill(Theme.rest)
+            case .vote:
+                Circle().fill(accent)
+                    .overlay(Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.onStatus))
+            case .failsafe:
+                Circle().fill(Theme.amber)
+                    .overlay(Image(systemName: "bolt.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.onStatus))
+            case .miss:
+                Circle().fill(Theme.red)
+                    .overlay(Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.onStatus))
+            case .open:
+                Circle().strokeBorder(Theme.faint, lineWidth: 1.5)
+            case .rest:
+                Circle().fill(Theme.rest).frame(width: 6, height: 6)
             }
         }
         .frame(width: size, height: size)
         .overlay {
-            if secondMiss { Circle().stroke(Theme.red.opacity(0.3), lineWidth: 2).frame(width: size + 6, height: size + 6) }
+            if secondMiss { Circle().stroke(Theme.red.opacity(0.4), lineWidth: 2).frame(width: size + 6, height: size + 6) }
         }
     }
 

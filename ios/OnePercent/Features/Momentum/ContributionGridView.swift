@@ -27,7 +27,10 @@ struct ContributionGridView: View {
                     .frame(maxWidth: 220)
                     Spacer()
                     Button { expanded = true } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.ui(12))
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.ui(12))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .foregroundStyle(Theme.faint)
                     .accessibilityLabel("Show full lifetime activity")

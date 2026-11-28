@@ -223,7 +223,7 @@ struct ArchitectView: View {
 
             if d.scheduleType == "days" {
                 let dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-                HStack(spacing: 6) {
+                HStack(spacing: 2) {
                     ForEach(0..<7, id: \.self) { i in
                         let on = d.days.contains(i)
                         Button { if on { d.days.removeAll { $0 == i } } else { d.days = (d.days + [i]).sorted() } } label: {
@@ -231,6 +231,8 @@ struct ArchitectView: View {
                                 .frame(width: 38, height: 38)
                                 .foregroundStyle(on ? Theme.buttonText : Theme.faint)
                                 .background(on ? Theme.button : Theme.panel, in: Circle())
+                                .frame(minWidth: 42, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(dayNames[i])
@@ -239,12 +241,14 @@ struct ArchitectView: View {
                 }
                 .sensoryFeedback(.selection, trigger: d.days)
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: 2) {
                     ForEach(1...6, id: \.self) { n in
                         Button { d.timesPerWeek = n } label: {
                             Text("\(n)").font(.ui(14, weight: .medium)).frame(width: 38, height: 38)
                                 .foregroundStyle(d.timesPerWeek == n ? Theme.buttonText : Theme.faint)
                                 .background(d.timesPerWeek == n ? Theme.button : Theme.panel, in: Circle())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(n) \(n == 1 ? "time" : "times") per week")
