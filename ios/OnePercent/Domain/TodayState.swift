@@ -121,10 +121,19 @@ enum TodayState {
         p.habits.filter { tier($0, weekday: p.weekday) == 0 && ($0.todayLog == nil || $0.todayLog?.status == "miss") }.count
     }
 
-    /// Tier first; within "asked for today", ones in danger (missed the previous
-    /// day they owed) first. Otherwise creation order — a stable sort.
+    /// An anchor that today has a claim on — pinned above everything else. An
+    /// anchor on its rest day sinks with the other rest days.
+    static func pinned(_ h: HabitToday, weekday: Int) -> Bool {
+        h.habit.isAnchor && tier(h, weekday: weekday) < 2
+    }
+
+    /// Pinned anchors first, then tier; within "asked for today", ones in
+    /// danger (missed the previous day they owed) first. Otherwise creation
+    /// order — a stable sort.
     static func sorted(_ p: TodayPayload) -> [HabitToday] {
         p.habits.enumerated().sorted { a, b in
+            let ap = pinned(a.element, weekday: p.weekday), bp = pinned(b.element, weekday: p.weekday)
+            if ap != bp { return ap }
             let at = tier(a.element, weekday: p.weekday), bt = tier(b.element, weekday: p.weekday)
             if at != bt { return at < bt }
             if at == 0 && a.element.wasPreviousMissed != b.element.wasPreviousMissed { return a.element.wasPreviousMissed }

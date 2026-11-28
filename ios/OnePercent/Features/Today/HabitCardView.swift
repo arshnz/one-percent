@@ -88,6 +88,11 @@ struct HabitCardView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .card()
+        .overlay {
+            if h.isAnchor {
+                RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1.5)
+            }
+        }
         .opacity(isGrayedOut ? 0.6 : 1)
         .overlay { ConfettiBurst(trigger: confetti) }
         .sensoryFeedback(.success, trigger: voteTick)
@@ -100,6 +105,24 @@ struct HabitCardView: View {
     }
 
     // MARK: Header
+
+    private var anchorBadge: some View {
+        Text(caps("Anchor")).font(.eyebrow).capsTracking(1.6)
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Theme.accentSoft, in: Capsule())
+    }
+
+    private func toggleAnchor() {
+        do {
+            switch try DailyLoop.setAnchor(h, !h.isAnchor, ctx: ctx) {
+            case .set: toasts.show("Anchored. This one holds, even on the worst days.", icon: "pin.fill")
+            case .cleared: toasts.show("No longer an anchor.")
+            case .full(let n): toasts.show("You already have \(n) \(n == 1 ? "anchor" : "anchors"). Unpin one first, or raise the limit in Settings.", icon: "pin")
+            }
+            onChanged()
+        } catch { toasts.error("Could not update this habit") }
+    }
 
     private var neverMissTwice: some View {
         VStack(spacing: 6) {
@@ -140,7 +163,17 @@ struct HabitCardView: View {
                     Text(caps(breaking ? "Leaving behind" : "I am becoming")).font(.eyebrow).capsTracking(1.6)
                 }
                 .foregroundStyle(breaking ? accent : Theme.faint)
+                if h.isAnchor { anchorBadge.padding(.leading, 8) }
                 Spacer()
+                if onEdit != nil {
+                    Button { toggleAnchor() } label: {
+                        Image(systemName: h.isAnchor ? "pin.fill" : "pin").font(.ui(13))
+                            .foregroundStyle(h.isAnchor ? Theme.accent : Theme.faint)
+                            .frame(width: 32, height: 32).background(Theme.panel, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(h.isAnchor ? "Stop being an anchor" : "Make this an anchor")
+                }
                 if let onEdit {
                     Button { onEdit(h) } label: {
                         Image(systemName: "pencil").font(.ui(13)).foregroundStyle(Theme.faint)

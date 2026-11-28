@@ -46,6 +46,9 @@ import SwiftData
     var checkInNudgeEnabled: Bool = true
     /// "HH:MM", 24-hour. Was hard-coded at 17:00 before it became a setting.
     var checkInTime: String = "17:00"
+    /// How many habits can be anchors at once. Lowering it never strips an
+    /// existing anchor; it only stops new ones past the cap.
+    var anchorLimit: Int = 3
     var createdAt: Date = Date()
 
     init() {}
@@ -113,6 +116,10 @@ import SwiftData
     var systemFocusConfirmed: Bool = false
     /// JSON object of per-section notes.
     var sectionNotes: String = "{}"
+    /// An anchor habit: non-negotiable, the floor that holds on the worst
+    /// days. Pinned above everything else on Today. Not to be confused with
+    /// `anchorRoutine`, the habit-stacking cue ("After I…").
+    var isAnchor: Bool = false
     var pausedAt: Date?
     var archivedAt: Date?
     var createdAt: Date = Date()

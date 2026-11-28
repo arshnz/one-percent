@@ -65,6 +65,7 @@ struct WebExport: Decodable {
         let healthThreshold: Double?
         let healthWorkoutType: String?
         let healthDeclined: String?
+        let isAnchor: Bool?
         let setbackPlans: String
         let systemFocusConfirmed: Bool
         let sectionNotes: String

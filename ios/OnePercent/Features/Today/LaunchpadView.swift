@@ -62,7 +62,24 @@ struct LaunchpadView: View {
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(hex: 0xE4DCC9)))
                     }
 
-                    ForEach(TodayState.sorted(payload)) { item in
+                    let ordered = TodayState.sorted(payload)
+                    let anchors = ordered.filter { TodayState.pinned($0, weekday: payload.weekday) }
+                    let rest = ordered.filter { !TodayState.pinned($0, weekday: payload.weekday) }
+                    if !anchors.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Eyebrow("Anchors · \(anchors.count)", color: Theme.accent)
+                            Text("Non-negotiable. On a hard day, these come first.")
+                                .font(.ui(12.5)).foregroundStyle(Theme.muted)
+                        }
+                        .padding(.top, 6)
+                    }
+                    ForEach(anchors) { item in
+                        HabitCardView(item: item, today: payload.date, weekday: payload.weekday, onEdit: onEditHabit, onChanged: replan)
+                    }
+                    if !anchors.isEmpty && !rest.isEmpty {
+                        Eyebrow("Everything else").padding(.top, 10)
+                    }
+                    ForEach(rest) { item in
                         HabitCardView(item: item, today: payload.date, weekday: payload.weekday, onEdit: onEditHabit, onChanged: replan)
                     }
 

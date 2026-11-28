@@ -192,6 +192,24 @@ enum DailyLoop {
         try ctx.save()
     }
 
+    enum AnchorResult: Equatable { case set, cleared, full(limit: Int) }
+
+    /// Make a habit an anchor, or stop it being one. Turning one on is refused
+    /// once the live anchors reach the profile's cap; turning one off always works.
+    @discardableResult
+    static func setAnchor(_ h: Habit, _ on: Bool, now: Date = Date(), ctx: ModelContext) throws -> AnchorResult {
+        if on && !h.isAnchor {
+            let limit = try ctx.fetch(FetchDescriptor<Profile>()).first?.anchorLimit ?? 3
+            let live = try ctx.fetch(FetchDescriptor<Habit>()).filter { $0.isAnchor && $0.archivedAt == nil }
+            if live.count >= limit { return .full(limit: limit) }
+        }
+        guard h.isAnchor != on else { return on ? .set : .cleared }
+        h.isAnchor = on
+        h.updatedAt = now
+        try ctx.save()
+        return on ? .set : .cleared
+    }
+
     struct CheckResult {
         let passed: Bool
         let mean: Double

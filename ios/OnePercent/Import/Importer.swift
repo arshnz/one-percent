@@ -98,6 +98,7 @@ enum Importer {
                 habit.setbackPlans = h.setbackPlans
                 habit.systemFocusConfirmed = h.systemFocusConfirmed
                 habit.sectionNotes = h.sectionNotes
+                habit.isAnchor = h.isAnchor ?? false
                 habit.pausedAt = h.pausedAt
                 habit.archivedAt = h.archivedAt
                 habit.createdAt = h.createdAt

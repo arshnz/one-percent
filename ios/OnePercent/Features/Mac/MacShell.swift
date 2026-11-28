@@ -166,8 +166,17 @@ struct MacHabitMenu: View {
         } else {
             Button("Resume", systemImage: "play.circle") { setPaused(false) }
         }
+        Button(habit.isAnchor ? "Unpin Anchor" : "Make Anchor", systemImage: habit.isAnchor ? "pin.slash" : "pin") { toggleAnchor() }
         Divider()
         Button("Archive…", systemImage: "archivebox", role: .destructive, action: onArchive)
+    }
+
+    private func toggleAnchor() {
+        do {
+            if case .full(let n) = try DailyLoop.setAnchor(habit, !habit.isAnchor, ctx: ctx) {
+                toasts.show("You already have \(n) \(n == 1 ? "anchor" : "anchors"). Unpin one first, or raise the limit in Settings.", icon: "pin")
+            }
+        } catch { toasts.error("Could not update this habit") }
     }
 
     private func setPaused(_ paused: Bool) {
@@ -275,9 +284,13 @@ struct MacTodayView: View {
     }
 
     private func list(_ items: [HabitToday], _ p: TodayPayload, _ current: HabitToday?) -> some View {
-        let due = items.filter { TodayState.tier($0, weekday: p.weekday) < 2 }
+        let anchors = items.filter { TodayState.pinned($0, weekday: p.weekday) }
+        let due = items.filter { TodayState.tier($0, weekday: p.weekday) < 2 && !TodayState.pinned($0, weekday: p.weekday) }
         let off = items.filter { TodayState.tier($0, weekday: p.weekday) == 2 }
         return List(selection: Binding(get: { current?.habit.uid }, set: { selected = $0 })) {
+            if !anchors.isEmpty {
+                Section("Anchors") { ForEach(anchors) { row($0, p) } }
+            }
             if !due.isEmpty {
                 Section("Today") { ForEach(due) { row($0, p) } }
             }
@@ -304,7 +317,10 @@ struct MacTodayView: View {
         return HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 2).fill(Theme.accent(for: h)).frame(width: 4, height: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(h.title).font(.ui(14, weight: .medium)).lineLimit(2)
+                HStack(spacing: 4) {
+                    if h.isAnchor { Image(systemName: "pin.fill").font(.ui(10)).foregroundStyle(Theme.accent) }
+                    Text(h.title).font(.ui(14, weight: .medium)).lineLimit(2)
+                }
                 Text(subtitle(item)).font(.ui(12)).foregroundStyle(Theme.ink2).lineLimit(1)
             }
             Spacer(minLength: 6)

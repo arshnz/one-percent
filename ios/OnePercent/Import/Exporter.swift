@@ -40,6 +40,7 @@ enum Exporter {
                 "healthMetric": n(h.healthMetric), "healthThreshold": n(h.healthThreshold), "healthWorkoutType": n(h.healthWorkoutType),
                 "healthDeclined": h.healthDeclined,
                 "setbackPlans": h.setbackPlans, "systemFocusConfirmed": h.systemFocusConfirmed, "sectionNotes": h.sectionNotes,
+                "isAnchor": h.isAnchor,
                 "pausedAt": d(h.pausedAt), "archivedAt": d(h.archivedAt), "createdAt": d(h.createdAt), "updatedAt": d(h.updatedAt),
                 "phases": h.sortedPhases.map { p -> [String: Any] in
                     ["id": p.uid, "phaseNumber": p.phaseNumber, "targetText": p.targetText, "definitionOfDone": n(p.definitionOfDone),

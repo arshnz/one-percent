@@ -28,6 +28,7 @@ struct SettingsView: View {
     @State private var checkInOn = true
     @State private var checkInAt = Date()
     @State private var nextReminder: (title: String, at: Date)?
+    @State private var anchorLimit = 3
 
     private var profile: Profile? { profiles.first }
 
@@ -89,6 +90,19 @@ struct SettingsView: View {
                 }
                 #endif
 
+                Section {
+                    Stepper("Up to \(anchorLimit) \(anchorLimit == 1 ? "anchor" : "anchors")", value: $anchorLimit, in: 1...LaunchpadView.slots)
+                    let pinned = habits.filter { $0.isAnchor && $0.archivedAt == nil }.count
+                    if pinned > anchorLimit {
+                        Text("You have \(pinned) pinned. They stay anchors; you just can’t add more until you’re under the limit.")
+                            .font(.ui(12)).foregroundStyle(Theme.muted)
+                    }
+                } header: {
+                    Text("Anchor habits")
+                } footer: {
+                    Text("Anchors are your non-negotiables: the habits that ground you, pinned to the top of Today. If everything is non-negotiable, nothing is, so keep the list short.")
+                }
+
                 HealthSettingsSlot.make()
 
                 Section {
@@ -137,6 +151,7 @@ struct SettingsView: View {
             digestAt = Self.time(from: p.digestTime, fallback: Reminders.digestHour)
             checkInOn = p.checkInNudgeEnabled
             checkInAt = Self.time(from: p.checkInTime, fallback: Reminders.checkInHour)
+            anchorLimit = p.anchorLimit
             Task {
                 notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
                 nextReminder = await Reminders.next()
@@ -179,6 +194,7 @@ struct SettingsView: View {
         p.digestTime = Self.hhmm(digestAt)
         p.checkInNudgeEnabled = checkInOn
         p.checkInTime = Self.hhmm(checkInAt)
+        p.anchorLimit = anchorLimit
         try? ctx.save()
         let habits = habits, checkIns = checkIns
         let prefs = Reminders.Prefs(p)
