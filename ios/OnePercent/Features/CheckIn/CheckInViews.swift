@@ -116,7 +116,7 @@ struct CheckInSheet: View {
 
                 Section {
                     GuidedChatView(messages: $messages, modelName: "Companion", system: {
-                        Prompts.checkinSystemWithPack(Prompts.checkinPack(habits: habits, goals: goals, now: Date(), tz: tz))
+                        Prompts.checkinSystemWithPack(Prompts.checkinPack(habits: habits, goals: goals, now: Date(), tz: tz, compass: Compass.aiLines(ctx)))
                     }, placeholder: "Reflect honestly...")
                     .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
                 } header: {

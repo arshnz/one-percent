@@ -113,14 +113,14 @@ func runDesignOp(_ o: [String: Any], ctx: ModelContext, now: Date) -> [String: A
             try HabitDesign.update(h, with: d, removedPhaseUids: removed, ctx: ctx)
         case "compassSave":
             let data = try JSONSerialization.data(withJSONObject: o["draft"]!)
-            try Compass.save(try JSONDecoder().decode(CompassDraft.self, from: data), profile: profile, now: now, ctx: ctx)
+            try LegacyCompass.save(try JSONDecoder().decode(CompassDraft.self, from: data), profile: profile, now: now, ctx: ctx)
         case "compassSnapshot":
-            try Compass.snapshot(label: o["label"] as? String, profile: profile, now: now, ctx: ctx)
+            try LegacyCompass.snapshot(label: o["label"] as? String, profile: profile, now: now, ctx: ctx)
         case "compassRestoreLatest":
             let latest = try ctx.fetch(FetchDescriptor<CompassSnapshot>()).max { $0.createdAt < $1.createdAt }!
-            _ = try Compass.restore(latest, profile: profile, now: now, ctx: ctx)
+            try LegacyCompass.save(Compass.draft(of: latest), profile: profile, now: now, ctx: ctx)
         case "compassReset":
-            try Compass.reset(profile: profile, now: now, ctx: ctx)
+            try LegacyCompass.reset(profile: profile, now: now, ctx: ctx)
         default:
             Issue.record("unknown design op")
         }
@@ -164,5 +164,95 @@ struct ConcretenessGoldenTests {
             #expect(got == want.map { $0.replacingOccurrences(of: "=true", with: "=1").replacingOccurrences(of: "=false", with: "=0") }, "\(c["input"]!)")
             #expect(Concreteness.score(checks) == c["score"] as! Int, "\(c["input"]!)")
         }
+    }
+}
+
+/// The web app's old worksheet Compass, kept ONLY so the design golden replay
+/// (which used it to create the goals its habits link to) still runs against
+/// the web routes it was captured from. The app's Compass no longer works this
+/// way — see CompassTests for the real behaviour. Don't "fix" the app to match.
+@MainActor
+enum LegacyCompass {
+    private static let isoMillis: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    static func assessmentJSON(_ a: CompassDraft.AssessmentForm, now: Date) -> String {
+        var contentment: [[String: Any]] = []
+        if let p = a.contentmentPersonal { contentment.append(["domain": "personal", "score": p]) }
+        if let p = a.contentmentProfessional { contentment.append(["domain": "professional", "score": p]) }
+        let obj: [String: Any] = [
+            "contentment": contentment,
+            "priorities": (a.priorities ?? []).filter { !$0.isEmpty },
+            "highQualityHours": a.highQualityHours ?? "",
+            "pastStickyHabits": (a.pastStickyHabits ?? []).filter { !$0.habit.trimmed.isEmpty }.map { ["habit": $0.habit, "whyItStuck": $0.whyItStuck] },
+            "obstacles": (a.obstacles ?? []).filter { !$0.isEmpty },
+            "workingWell": (a.workingWell ?? []).filter { !$0.isEmpty },
+            "notWorking": (a.notWorking ?? []).filter { !$0.isEmpty },
+            "updatedAt": isoMillis.string(from: now),
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func save(_ draft: CompassDraft, profile: Profile, now: Date, ctx: ModelContext) throws {
+        profile.compassDraft = JSONText.encode(draft)
+        profile.assessment = assessmentJSON(draft.assessment, now: now)
+        let norm = { (s: String) in s.trimmed.lowercased() }
+        let existing = try ctx.fetch(FetchDescriptor<Goal>()).filter { $0.sourceNote == "compass" }.sorted { $0.createdAt < $1.createdAt }
+        var byId: [String: Goal] = [:]
+        for g in existing { if let sid = g.sourceId { byId[sid] = g } }
+        var legacyByTitle: [String: Goal] = [:]
+        for g in existing where g.sourceId == nil { legacyByTitle[norm(g.title)] = g }
+        var claimed = Set<ObjectIdentifier>()
+        for g in draft.goals where !g.title.trimmed.isEmpty {
+            let match = g.id.flatMap { byId[$0] } ?? legacyByTitle[norm(g.title)]
+            let target: Goal
+            if let match, !claimed.contains(ObjectIdentifier(match)) {
+                claimed.insert(ObjectIdentifier(match))
+                target = match
+            } else {
+                target = Goal(title: g.title.trimmed)
+                target.sourceNote = "compass"
+                target.createdAt = now
+                ctx.insert(target)
+            }
+            target.title = g.title.trimmed
+            target.domain = g.domain
+            target.whyText = g.whyText?.trimmed.nonEmpty
+            target.timeframe = g.timeframe?.trimmed.nonEmpty
+            target.sourceId = g.id ?? match?.sourceId
+            target.status = "active"
+            target.updatedAt = now
+        }
+        for g in existing where !claimed.contains(ObjectIdentifier(g)) {
+            g.status = "shelved"
+            g.updatedAt = now
+        }
+        try ctx.save()
+    }
+
+    static func snapshot(label: String?, profile: Profile, now: Date, ctx: ModelContext) throws {
+        let d = Compass.load(profile)
+        let s = CompassSnapshot()
+        s.label = label?.trimmed.nonEmpty
+        s.assessment = JSONText.encode(d.assessment)
+        s.vision = JSONText.encode(d.vision)
+        s.goals = JSONText.encode(d.goals)
+        s.createdAt = now
+        ctx.insert(s)
+        try ctx.save()
+    }
+
+    static func reset(profile: Profile, now: Date, ctx: ModelContext) throws {
+        for g in try ctx.fetch(FetchDescriptor<Goal>()).filter({ $0.sourceNote == "compass" }) {
+            g.status = "shelved"
+            for h in g.habits ?? [] where h.archivedAt == nil && h.pausedAt == nil { h.pausedAt = now }
+        }
+        profile.assessment = nil
+        profile.compassDraft = nil
+        try ctx.save()
     }
 }

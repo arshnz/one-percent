@@ -13,6 +13,7 @@ struct LaunchpadView: View {
     @Query private var goals: [Goal]
     @Query private var phases: [Phase]
     @Query private var profiles: [Profile]
+    @Query private var ratings: [DomainRating]
 
     @State private var now = Date()
     @State private var snoozeTick = 0
@@ -114,7 +115,8 @@ struct LaunchpadView: View {
             let enabled = profiles.first?.remindersEnabled ?? true
             let prefs = Reminders.Prefs(profiles.first)
             await Reminders.reschedule(
-                habits: habits, checkIns: checkIns, tz: tz, enabled: enabled, prefs: prefs
+                habits: habits, checkIns: checkIns, tz: tz, enabled: enabled, prefs: prefs,
+                ratingNudge: Compass.plannedNudge(profile: profiles.first, ctx: ctx, tz: tz)
             )
         }
         // Midnight rolls the day over even if the app stays open.
@@ -214,6 +216,8 @@ struct LaunchpadView: View {
         h.combine(profiles.first?.digestTime)
         h.combine(profiles.first?.checkInNudgeEnabled)
         h.combine(profiles.first?.checkInTime)
+        h.combine(profiles.first?.ratingNudgeEnabled)
+        h.combine(ratings.map(\.date).max())
         for x in habits {
             h.combine(x.uid); h.combine(x.reminderTime); h.combine(x.reminderEnabled); h.combine(x.pausedAt); h.combine(x.archivedAt)
             h.combine(x.scheduleType); h.combine(x.scheduleDays); h.combine(x.timesPerWeek); h.combine(x.title)

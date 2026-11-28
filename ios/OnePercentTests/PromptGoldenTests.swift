@@ -53,8 +53,9 @@ func expectPrompts(_ p: [String: Any], ctx: ModelContext, now: Date, tz: String)
     let wearable = BodyAI.wearableBlock(habits: snaps, links: links, days: samples, now: now, tz: tz)
     same("insights", Prompts.insightsPrompt(Prompts.insightsPack(habits: habits, checkIns: checkIns, goals: goals, now: now, tz: tz, wearable: wearable)),
          p["insights"])
-    same("compass A", Prompts.compassSystem(stage: "reality", personalContext: pc, assessment: assessment), p["compassReality"])
-    same("compass B", Prompts.compassSystem(stage: "first-step", personalContext: pc, assessment: assessment), p["compassFirstStep"])
+    // The Compass prompts were rewritten for the one-page Compass (values,
+    // areas, goals) and no longer match the web's three-stage ones; their
+    // fixtures (compassReality / compassFirstStep) are retired. See CompassTests.
     same("interview build", Prompts.blueprintInterviewSystem(kind: "build", personalContext: pc, assessment: assessment, goalTitle: nil), p["interviewBuild"])
     same("interview break", Prompts.blueprintInterviewSystem(kind: "break", personalContext: pc, assessment: assessment, goalTitle: p["goalTitle"] as? String), p["interviewBreak"])
 

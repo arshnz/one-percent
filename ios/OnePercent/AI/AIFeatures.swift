@@ -11,7 +11,7 @@ enum AIFeatures {
         BlueprintSlot.factory = { kind, goal, seed, apply in
             AnyView(BlueprintInterviewView(kind: kind, goal: goal, seed: seed, onApply: apply))
         }
-        CompassAISlot.factory = { stage, draft in AnyView(CompassAIHelper(stage: stage, draft: draft)) }
+        CompassAISlot.factory = { AnyView(CompassAIHelper()) }
     }
 }
 
@@ -217,7 +217,7 @@ struct CoachChatView: View {
     }
 
     private func systemPrompt(for query: String, budget: Int) async -> String {
-        let context = Prompts.userContext(habits: habits, goals: goals, checkIns: checkIns, personalContext: profiles.first?.personalContext, now: Date(), tz: tz)
+        let context = Prompts.userContext(habits: habits, goals: goals, checkIns: checkIns, personalContext: profiles.first?.personalContext, now: Date(), tz: tz, compass: Compass.aiLines(ctx))
         // Half the room for the book, the rest for who they are.
         let passages = await BookIndex.passages(for: query, k: budget > 20_000 ? 6 : 3, budget: budget / 2, container: ctx.container)
         return Prompts.coachSystem(userContext: AIEngine.clip(context, to: budget / 3), passages: passages)
@@ -422,17 +422,20 @@ struct PastedBlueprint: Decodable {
 // MARK: - Compass helper
 
 struct CompassAIHelper: View {
-    let stage: String
-    @Binding var draft: CompassDraft
-
     @Environment(Toasts.self) private var toasts
+    @Environment(\.modelContext) private var ctx
     @Query private var profiles: [Profile]
+    @Query private var domains: [LifeDomain]
+    @Query private var ratings: [DomainRating]
+    @Query private var values: [LifeValue]
+    @Query private var goals: [Goal]
+    @Query(filter: #Predicate<Habit> { $0.archivedAt == nil }) private var habits: [Habit]
     @State private var open = false
     @State private var messages: [ChatMessage] = []
     @State private var pulling = false
     @State private var handOff: HandOff?
 
-    private var canPull: Bool { stage != "first-step" }
+    private var areaNames: [String] { Compass.active(domains).map(\.name) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -445,40 +448,52 @@ struct CompassAIHelper: View {
                     Spacer()
                     Button { open = false } label: { Image(systemName: "xmark") }.foregroundStyle(Theme.faint)
                 }
-                GuidedChatView(messages: $messages, modelName: "Compass", system: {
-                    Prompts.compassSystem(stage: stage, personalContext: profiles.first?.personalContext, assessment: profiles.first?.assessment)
-                })
-                if canPull {
-                    HStack {
-                        Button { pull() } label: { Label(pulling ? "Reading…" : "Pull answers into the form", systemImage: "arrow.down.doc") }
-                            .buttonStyle(SecondaryButtonStyle())
-                            .disabled(!messages.contains { $0.role == "user" } || pulling)
-                        Button { handOff = extractHandOff() } label: { Image(systemName: "arrow.up.forward.app") }
-                            .buttonStyle(SecondaryButtonStyle()).frame(width: 60)
-                    }
-                    Text("Fills the fields above from this chat. You can edit everything after.").font(.ui(12)).foregroundStyle(Theme.faint)
+                GuidedChatView(messages: $messages, modelName: "Compass", system: system)
+                HStack {
+                    Button { pull() } label: { Label(pulling ? "Reading…" : "Pull answers into the Compass", systemImage: "arrow.down.doc") }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(!messages.contains { $0.role == "user" } || pulling)
+                    Button { handOff = extractHandOff() } label: { Image(systemName: "arrow.up.forward.app") }
+                        .buttonStyle(SecondaryButtonStyle()).frame(width: 60)
                 }
+                Text("Adds new values, goals and ratings from this chat. Nothing you’ve already filled in is changed.").font(.ui(12)).foregroundStyle(Theme.faint)
             }
         }
         .padding(16)
         .card()
-        .onAppear { if messages.isEmpty { messages = [ChatMessage(role: "model", text: Prompts.compassOpeners[stage] ?? "")] } }
+        .onAppear { if messages.isEmpty { messages = [ChatMessage(role: "model", text: Prompts.compassOpener)] } }
         .sheet(item: $handOff) { h in
             HandOffSheet(handOff: h) { pasted in
                 guard let obj = PastedJSON.object(pasted) as? [String: Any] else { toasts.error("That didn’t look like JSON."); return }
-                merge(PastedExtract(obj))
+                merge(CompassPull(json: obj))
             }
         }
+    }
+
+    private func system() -> String {
+        let latest = Compass.latest(ratings)
+        let names = Dictionary(domains.map { ($0.uid, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let valueText = Dictionary(values.map { ($0.uid, $0.text) }, uniquingKeysWith: { a, _ in a })
+        return Prompts.compassSystem(
+            personalContext: profiles.first?.personalContext,
+            values: Compass.activeValues(values).map(\.text),
+            areas: Compass.active(domains).map { ($0.name, latest[$0.uid]?.score) },
+            goals: goals.filter { $0.status == "active" }.sorted { $0.createdAt < $1.createdAt }
+                .map { ($0.title, names[$0.domain] ?? $0.domain, $0.valueUid.flatMap { valueText[$0] }) },
+            anchors: habits.filter(\.isAnchor).map(\.title),
+            assessment: profiles.first?.assessment
+        )
     }
 
     private func pull() {
         pulling = true
         let transcript = Prompts.transcript(messages, model: "COMPASS")
+        let sys = Prompts.compassExtractSystem(areas: areaNames)
         Task {
             do {
-                let ex = try await AIEngine.generate(CompassExtract.self, system: Prompts.compassExtractSystem,
+                let ex = try await AIEngine.generate(CompassExtract.self, system: sys,
                                                      prompt: AIEngine.clip("Transcript:\n\n\(transcript)", to: AIEngine.promptBudget))
-                merge(PastedExtract(ex))
+                merge(CompassPull(ex))
             } catch {
                 toasts.error((error as? LocalizedError)?.errorDescription ?? "Could not read the chat.")
             }
@@ -488,65 +503,45 @@ struct CompassAIHelper: View {
 
     private func extractHandOff() -> HandOff {
         HandOff(title: "Hand off the extraction", prompt: HandOff.compose(
-            system: Prompts.compassExtractSystem,
-            body: "Transcript:\n\n\(Prompts.transcript(messages, model: "COMPASS"))\n\nReply with ONLY a JSON object: {\"assessment\": {\"contentment\": [{\"domain\", \"score\"}], \"priorities\": [], \"highQualityHours\": \"\", \"pastStickyHabits\": [{\"habit\", \"whyItStuck\"}], \"obstacles\": []}, \"goals\": [{\"title\", \"domain\", \"whyText\", \"timeframe\"}]}"
+            system: Prompts.compassExtractSystem(areas: areaNames),
+            body: "Transcript:\n\n\(Prompts.transcript(messages, model: "COMPASS"))\n\nReply with ONLY a JSON object: {\"values\": [\"\"], \"ratings\": [{\"domain\", \"score\", \"note\"}], \"goals\": [{\"title\", \"domain\", \"value\", \"timeframe\"}]}"
         ), pasteLabel: "Paste the JSON they send back")
     }
 
-    /// Merge into the worksheet without clobbering anything already filled in.
-    private func merge(_ ex: PastedExtract) {
-        if stage == "reality" {
-            var a = draft.assessment
-            if a.contentmentPersonal == nil, let s = ex.contentment.first(where: { $0.0.range(of: "person", options: .caseInsensitive) != nil }) { a.contentmentPersonal = s.1 }
-            if a.contentmentProfessional == nil, let s = ex.contentment.first(where: { $0.0.range(of: "prof|work|career", options: [.regularExpression, .caseInsensitive]) != nil }) { a.contentmentProfessional = s.1 }
-            if (a.priorities ?? []).filter({ !$0.isEmpty }).isEmpty, !ex.priorities.isEmpty { a.priorities = ex.priorities }
-            if (a.highQualityHours ?? "").isEmpty, !ex.highQualityHours.isEmpty { a.highQualityHours = ex.highQualityHours }
-            if (a.obstacles ?? []).filter({ !$0.isEmpty }).isEmpty, !ex.obstacles.isEmpty { a.obstacles = ex.obstacles }
-            if (a.pastStickyHabits ?? []).filter({ !$0.habit.isEmpty }).isEmpty, !ex.sticky.isEmpty { a.pastStickyHabits = ex.sticky }
-            draft.assessment = a
-            toasts.show("Pulled into your worksheet — edit anything that isn’t quite you.")
-        } else {
-            let existing = Set(draft.goals.map { $0.title.trimmed.lowercased() })
-            let fresh = ex.goals.filter { !$0.title.trimmed.isEmpty && !existing.contains($0.title.trimmed.lowercased()) }
-            guard !fresh.isEmpty else { toasts.show("No new goals to add yet — talk it through a bit more.", icon: "safari"); return }
-            draft.goals += fresh
-            toasts.show("Added \(fresh.count) goal\(fresh.count == 1 ? "" : "s") — refine them below.")
-        }
+    private func merge(_ pull: CompassPull) {
+        let tz = profiles.first?.timezone ?? TimeZone.current.identifier
+        do {
+            let r = try Compass.merge(pull, profile: profiles.first, tz: tz, ctx: ctx)
+            let skipped = r.skipped > 0 ? " \(r.skipped) skipped — their area isn’t one of yours." : ""
+            if r.added == 0 {
+                toasts.show("Nothing new to add yet.\(skipped)", icon: "safari")
+            } else {
+                let bits = [r.values > 0 ? "\(r.values) value\(r.values == 1 ? "" : "s")" : nil,
+                            r.ratings > 0 ? "\(r.ratings) rating\(r.ratings == 1 ? "" : "s")" : nil,
+                            r.goals > 0 ? "\(r.goals) goal\(r.goals == 1 ? "" : "s")" : nil].compactMap { $0 }
+                toasts.show("Added \(bits.joined(separator: ", ")) — refine anything that isn’t quite you.\(skipped)")
+            }
+        } catch { toasts.error("Could not add that to your Compass.") }
     }
 }
 
 /// The Compass extraction, from the model or pasted JSON alike.
-struct PastedExtract {
-    var contentment: [(String, Int)] = []
-    var priorities: [String] = []
-    var highQualityHours = ""
-    var sticky: [CompassDraft.StickyHabit] = []
-    var obstacles: [String] = []
-    var goals: [CompassDraft.GoalForm] = []
-
+extension CompassPull {
     init(_ ex: CompassExtract) {
-        contentment = ex.assessment.contentment.map { ($0.domain, $0.score) }
-        priorities = ex.assessment.priorities
-        highQualityHours = ex.assessment.highQualityHours
-        sticky = ex.assessment.pastStickyHabits.map { .init(habit: $0.habit, whyItStuck: $0.whyItStuck) }
-        obstacles = ex.assessment.obstacles
-        goals = ex.goals.map { .init(title: $0.title, domain: $0.domain, whyText: $0.whyText, timeframe: $0.timeframe) }
+        values = ex.values
+        ratings = ex.ratings.map { .init(domain: $0.domain, score: $0.score, note: $0.note) }
+        goals = ex.goals.map { .init(title: $0.title, domain: $0.domain, value: $0.value, timeframe: $0.timeframe) }
     }
 
-    init(_ obj: [String: Any]) {
-        let a = obj["assessment"] as? [String: Any] ?? [:]
-        contentment = (a["contentment"] as? [[String: Any]] ?? []).compactMap { c in
-            guard let d = c["domain"] as? String, let s = (c["score"] as? NSNumber)?.intValue else { return nil }
-            return (d, s)
+    init(json obj: [String: Any]) {
+        values = (obj["values"] as? [Any] ?? []).compactMap { $0 as? String }
+        ratings = (obj["ratings"] as? [[String: Any]] ?? []).compactMap { r in
+            guard let d = r["domain"] as? String, let s = (r["score"] as? NSNumber)?.intValue else { return nil }
+            return .init(domain: d, score: s, note: r["note"] as? String ?? "")
         }
-        priorities = a["priorities"] as? [String] ?? []
-        highQualityHours = a["highQualityHours"] as? String ?? ""
-        sticky = (a["pastStickyHabits"] as? [[String: String]] ?? []).map { .init(habit: $0["habit"] ?? "", whyItStuck: $0["whyItStuck"] ?? "") }
-        obstacles = a["obstacles"] as? [String] ?? []
-        goals = (obj["goals"] as? [[String: Any]] ?? []).map {
-            let domain = $0["domain"] as? String ?? "health"
-            return .init(title: $0["title"] as? String ?? "", domain: Compass.domains.contains { $0.0 == domain } ? domain : "health",
-                         whyText: $0["whyText"] as? String, timeframe: $0["timeframe"] as? String)
+        goals = (obj["goals"] as? [[String: Any]] ?? []).compactMap { g in
+            guard let t = g["title"] as? String, let d = g["domain"] as? String else { return nil }
+            return .init(title: t, domain: d, value: g["value"] as? String ?? "", timeframe: g["timeframe"] as? String ?? "")
         }
     }
 }

@@ -49,6 +49,9 @@ import SwiftData
     /// How many habits can be anchors at once. Lowering it never strips an
     /// existing anchor; it only stops new ones past the cap.
     var anchorLimit: Int = 3
+    /// The monthly "rate your areas" nudge — only fires once ~4 weeks pass
+    /// without a rating.
+    var ratingNudgeEnabled: Bool = true
     var createdAt: Date = Date()
 
     init() {}
@@ -62,6 +65,8 @@ import SwiftData
     var timeframe: String?
     var sourceNote: String?
     var sourceId: String?
+    /// The LifeValue this goal serves — its "why". Nil = none picked.
+    var valueUid: String?
     var status: String = "active"
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
@@ -234,6 +239,9 @@ import SwiftData
 @Model final class CompassSnapshot {
     var uid: String = UUID().uuidString
     var label: String?
+    /// JSON — a CompassState (values, ratings, goals, how you work). Nil on
+    /// snapshots saved before the one-page Compass; those read the old fields.
+    var state: String?
     /// JSON.
     var assessment: String = "{}"
     /// JSON.
@@ -341,6 +349,55 @@ enum AppSchema {
         Profile.self, Goal.self, Habit.self, Phase.self, AutomaticityCheck.self,
         HabitLog.self, HabitMetricLink.self, CheckIn.self, CompassSnapshot.self,
         CoachConversation.self, CoachMessage.self, BodyDay.self, BodyActivity.self,
-        BookChunk.self,
+        BookChunk.self, LifeDomain.self, DomainRating.self, LifeValue.self,
     ]
+}
+
+// MARK: The Compass — values, areas of life, and how each area is going.
+
+/// An area of life (Health, Career…). The five seeded ones keep the old
+/// domain keys as their uid, so `Goal.domain` needs no migration.
+@Model final class LifeDomain {
+    var uid: String = UUID().uuidString
+    var name: String = ""
+    var sortOrder: Int = 0
+    var archivedAt: Date?
+    var createdAt: Date = Date()
+
+    init(uid: String = UUID().uuidString, name: String, sortOrder: Int) {
+        self.uid = uid
+        self.name = name
+        self.sortOrder = sortOrder
+    }
+}
+
+/// "How is this area going, 1–5?" A new row per day rated; the latest is Now.
+@Model final class DomainRating {
+    var uid: String = UUID().uuidString
+    var domainUid: String = ""
+    var score: Int = 3
+    var note: String?
+    /// Local "YYYY-MM-DD".
+    var date: String = ""
+    var createdAt: Date = Date()
+
+    init(domainUid: String, score: Int, date: String) {
+        self.domainUid = domainUid
+        self.score = score
+        self.date = date
+    }
+}
+
+/// Something that matters most — the roots goals hang their "why" on.
+@Model final class LifeValue {
+    var uid: String = UUID().uuidString
+    var text: String = ""
+    var sortOrder: Int = 0
+    var archivedAt: Date?
+    var createdAt: Date = Date()
+
+    init(text: String, sortOrder: Int) {
+        self.text = text
+        self.sortOrder = sortOrder
+    }
 }

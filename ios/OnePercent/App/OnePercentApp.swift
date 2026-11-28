@@ -16,6 +16,7 @@ struct OnePercentApp: App {
         BodyFeatures.register()
         BookIndex.warm(container)
         CloudSync.watch(container)
+        NotificationTaps.install()
     }
 
     var body: some Scene {

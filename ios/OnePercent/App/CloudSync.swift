@@ -28,6 +28,7 @@ enum CloudSync {
     /// Run the dedupe now, then again after each remote change settles.
     static func watch(_ container: ModelContainer) {
         Dedupe.run(container.mainContext)
+        Compass.seedDomains(container.mainContext)
         Task { @MainActor in
             let changes = NotificationCenter.default.notifications(named: .NSPersistentStoreRemoteChange)
             var pending: Task<Void, Never>?
@@ -77,6 +78,19 @@ enum Dedupe {
         }
 
         // One passage per index, preferring one already embedded.
+        // One row per Compass domain, value and rating uid. Two devices can
+        // both seed the five starting domains; the oldest row is the original
+        // (and carries any rename or archive), so it's the one kept.
+        if let domains = try? ctx.fetch(FetchDescriptor<LifeDomain>(sortBy: [SortDescriptor(\.createdAt)])) {
+            removed += dropDuplicates(domains, ctx) { $0.uid }
+        }
+        if let values = try? ctx.fetch(FetchDescriptor<LifeValue>(sortBy: [SortDescriptor(\.createdAt)])) {
+            removed += dropDuplicates(values, ctx) { $0.uid }
+        }
+        if let ratings = try? ctx.fetch(FetchDescriptor<DomainRating>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])) {
+            removed += dropDuplicates(ratings, ctx) { $0.uid }
+        }
+
         if let chunks = try? ctx.fetch(FetchDescriptor<BookChunk>()) {
             let ordered = chunks.sorted { ($0.embedding != nil ? 0 : 1) < ($1.embedding != nil ? 0 : 1) }
             removed += dropDuplicates(ordered, ctx) { "\($0.idx)" }

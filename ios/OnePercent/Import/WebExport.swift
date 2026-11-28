@@ -30,6 +30,10 @@ struct WebExport: Decodable {
         let checkIns: [CheckInRow]
         let compassSnapshots: [SnapshotRow]
         let coachChats: [ChatRow]
+        /// iOS-only additions (the one-page Compass); absent in older backups.
+        let lifeDomains: [DomainRow]?
+        let domainRatings: [RatingRow]?
+        let lifeValues: [ValueRow]?
         let habits: [HabitRow]
     }
 
@@ -38,6 +42,7 @@ struct WebExport: Decodable {
         let title: String
         let domain: String
         let whyText, timeframe, sourceNote, sourceId: String?
+        let valueUid: String?
         let status: String
         let createdAt, updatedAt: Date
     }
@@ -128,6 +133,28 @@ struct WebExport: Decodable {
         let id: String
         let label: String?
         let assessment, vision, goals: JSONValue
+        let state: String?
+        let createdAt: Date
+    }
+
+    struct DomainRow: Decodable {
+        let id, name: String
+        let sortOrder: Int
+        let archivedAt: Date?
+        let createdAt: Date
+    }
+
+    struct RatingRow: Decodable {
+        let id, domainId, date: String
+        let score: Int
+        let note: String?
+        let createdAt: Date
+    }
+
+    struct ValueRow: Decodable {
+        let id, text: String
+        let sortOrder: Int
+        let archivedAt: Date?
         let createdAt: Date
     }
 

@@ -68,7 +68,8 @@ enum Reminders {
         checkIns: [CheckIn],
         now: Date,
         tz: String,
-        prefs: Prefs = .default
+        prefs: Prefs = .default,
+        ratingNudge: String? = nil
     ) -> [Planned] {
         let today = LocalDate.of(now, tz: tz)
         let nowMin = LocalDate.minutesOfDay(now, tz: tz)
@@ -152,6 +153,20 @@ enum Reminders {
             }
         }
 
+        // ── The monthly "rate your areas" nudge ───────────────────────────
+        //
+        // `ratingNudge` is the day it's due (Compass.nudgeDate), or nil when
+        // it's switched off. Overdue means the next check-in time from now.
+        if let due = ratingNudge {
+            var date = max(due, today)
+            if date == today && prefs.checkInMinutes <= nowMin { date = LocalDate.shift(today, by: 1) }
+            out.append(Planned(
+                id: "\(prefix)rating.\(date)", date: date, minutes: prefs.checkInMinutes,
+                title: "How’s life looking?",
+                body: "It’s been a few weeks — take a minute to rate your areas in the Compass."
+            ))
+        }
+
         return out
     }
 
@@ -224,6 +239,7 @@ enum Reminders {
         tz: String,
         enabled: Bool = true,
         prefs: Prefs = .default,
+        ratingNudge: String? = nil,
         now: Date = Date()
     ) async {
         let center = UNUserNotificationCenter.current()
@@ -232,7 +248,7 @@ enum Reminders {
         // same ones would send every nudge twice.
         let planned: [Planned] = []
         #else
-        let planned = enabled ? plan(habits: habits, checkIns: checkIns, now: now, tz: tz, prefs: prefs) : []
+        let planned = enabled ? plan(habits: habits, checkIns: checkIns, now: now, tz: tz, prefs: prefs, ratingNudge: ratingNudge) : []
         #endif
         let settings = await center.notificationSettings()
         if settings.authorizationStatus == .notDetermined && !planned.isEmpty {
@@ -253,6 +269,7 @@ enum Reminders {
             content.title = p.title
             content.body = p.body
             content.sound = .default
+            if p.id.hasPrefix("\(prefix)rating.") { content.userInfo = ["tab": "compass"] }
             let req = UNNotificationRequest(identifier: p.id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: false))
             try? await center.add(req)
         }

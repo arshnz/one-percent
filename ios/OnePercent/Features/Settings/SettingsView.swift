@@ -29,6 +29,7 @@ struct SettingsView: View {
     @State private var checkInAt = Date()
     @State private var nextReminder: (title: String, at: Date)?
     @State private var anchorLimit = 3
+    @State private var ratingNudgeOn = true
 
     private var profile: Profile? { profiles.first }
 
@@ -65,6 +66,7 @@ struct SettingsView: View {
                         if checkInOn {
                             DatePicker("Check-in at", selection: $checkInAt, displayedComponents: .hourAndMinute)
                         }
+                        Toggle("Monthly life check", isOn: $ratingNudgeOn).tint(Theme.accent)
                         if let n = nextReminder {
                             LabeledContent("Next") {
                                 VStack(alignment: .trailing, spacing: 2) {
@@ -79,7 +81,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("The digest lists today's intentions in one notification. Each habit nudges you at its own reminder time, set in the Architect — weekly habits stay quiet while you have slack. The check-in nudge arrives on Sundays.")
+                    Text("The digest lists today's intentions in one notification. Each habit nudges you at its own reminder time, set in the Architect — weekly habits stay quiet while you have slack. The check-in nudge arrives on Sundays. The monthly life check asks you to rate your areas in the Compass, only after about four weeks without a rating.")
                 }
                 #else
                 Section {
@@ -152,6 +154,7 @@ struct SettingsView: View {
             checkInOn = p.checkInNudgeEnabled
             checkInAt = Self.time(from: p.checkInTime, fallback: Reminders.checkInHour)
             anchorLimit = p.anchorLimit
+            ratingNudgeOn = p.ratingNudgeEnabled
             Task {
                 notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
                 nextReminder = await Reminders.next()
@@ -195,12 +198,14 @@ struct SettingsView: View {
         p.checkInNudgeEnabled = checkInOn
         p.checkInTime = Self.hhmm(checkInAt)
         p.anchorLimit = anchorLimit
+        p.ratingNudgeEnabled = ratingNudgeOn
         try? ctx.save()
         let habits = habits, checkIns = checkIns
         let prefs = Reminders.Prefs(p)
+        let nudge = Compass.plannedNudge(profile: p, ctx: ctx, tz: timezone)
         Task {
             await Reminders.reschedule(
-                habits: habits, checkIns: checkIns, tz: timezone, enabled: remindersOn, prefs: prefs
+                habits: habits, checkIns: checkIns, tz: timezone, enabled: remindersOn, prefs: prefs, ratingNudge: nudge
             )
             nextReminder = await Reminders.next()
         }

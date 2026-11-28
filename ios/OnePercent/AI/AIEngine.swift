@@ -235,41 +235,31 @@ extension BlueprintOut {
 
 @Generable
 struct CompassExtract {
-    var assessment: ExtractAssessment
-    @Guide(description: "the 2 to 4 goals the user landed on")
+    @Guide(description: "the user's values: short words or phrases for what matters most to them, only if they named any")
+    var values: [String]
+    @Guide(description: "how the user rated an area of life right now, 1 to 5, only for areas actually discussed")
+    var ratings: [ExtractRating]
+    @Guide(description: "the goals the user landed on, at most 4")
     var goals: [ExtractGoal]
 }
 
 @Generable
-struct ExtractAssessment {
-    @Guide(description: "content scores 1 to 5 for the personal and professional domains, if discussed")
-    var contentment: [ExtractScore]
-    var priorities: [String]
-    var highQualityHours: String
-    var pastStickyHabits: [ExtractSticky]
-    var obstacles: [String]
-}
-
-@Generable
-struct ExtractScore {
-    @Guide(description: "personal or professional")
+struct ExtractRating {
+    @Guide(description: "one of the area names given in the instructions, exactly as written")
     var domain: String
     @Guide(.range(1...5))
     var score: Int
-}
-
-@Generable
-struct ExtractSticky {
-    var habit: String
-    var whyItStuck: String
+    @Guide(description: "one short line in their words on why, or empty")
+    var note: String
 }
 
 @Generable
 struct ExtractGoal {
     var title: String
-    @Guide(.anyOf(["health", "career", "relationships", "money", "mind"]))
+    @Guide(description: "one of the area names given in the instructions, exactly as written")
     var domain: String
-    var whyText: String
+    @Guide(description: "which of their values this goal serves, word for word, or empty")
+    var value: String
     var timeframe: String
 }
 

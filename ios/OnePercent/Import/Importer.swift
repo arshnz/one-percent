@@ -58,6 +58,7 @@ enum Importer {
                 goal.sourceNote = g.sourceNote
                 goal.sourceId = g.sourceId
                 goal.status = g.status
+                goal.valueUid = g.valueUid
                 goal.createdAt = g.createdAt
                 goal.updatedAt = g.updatedAt
                 ctx.insert(goal)
@@ -184,8 +185,30 @@ enum Importer {
                 cs.assessment = snap.assessment.jsonString
                 cs.vision = snap.vision.jsonString
                 cs.goals = snap.goals.jsonString
+                cs.state = snap.state
                 cs.createdAt = snap.createdAt
                 ctx.insert(cs)
+            }
+
+            for r in ws.lifeDomains ?? [] {
+                let x = LifeDomain(uid: r.id, name: r.name, sortOrder: r.sortOrder)
+                x.archivedAt = r.archivedAt
+                x.createdAt = r.createdAt
+                ctx.insert(x)
+            }
+            for r in ws.domainRatings ?? [] {
+                let x = DomainRating(domainUid: r.domainId, score: r.score, date: r.date)
+                x.uid = r.id
+                x.note = r.note
+                x.createdAt = r.createdAt
+                ctx.insert(x)
+            }
+            for r in ws.lifeValues ?? [] {
+                let x = LifeValue(text: r.text, sortOrder: r.sortOrder)
+                x.uid = r.id
+                x.archivedAt = r.archivedAt
+                x.createdAt = r.createdAt
+                ctx.insert(x)
             }
 
             for chat in ws.coachChats {
@@ -256,6 +279,8 @@ enum Importer {
         }
 
         try ctx.save()
+        // A backup from before the one-page Compass has no areas of life.
+        Compass.seedDomains(ctx)
         return s
     }
 

@@ -69,6 +69,7 @@ struct MainTabView: View {
         .macSidebarTabs()
         .sheet(item: $router.architect) { ArchitectView(seed: $0).environment(router).macSheet(width: 640, height: 760) }
         .sheet(isPresented: $router.showSettings) { SettingsView().macSheet(width: 560, height: 720) }
+        .onAppear { NotificationTaps.shared.router = router }
         #if os(iOS)
         // Health-linked habits catch up each time the app comes forward.
         .onChange(of: scenePhase, initial: true) {

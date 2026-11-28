@@ -23,7 +23,7 @@ enum Exporter {
         let wsId = "ws-\(profile.uid)"
 
         let goals = try ctx.fetch(FetchDescriptor<Goal>(sortBy: [SortDescriptor(\.createdAt)])).map { g -> [String: Any] in
-            ["id": g.uid, "title": g.title, "domain": g.domain, "whyText": n(g.whyText), "timeframe": n(g.timeframe),
+            ["id": g.uid, "title": g.title, "domain": g.domain, "whyText": n(g.whyText), "timeframe": n(g.timeframe), "valueUid": n(g.valueUid),
              "sourceNote": n(g.sourceNote), "sourceId": n(g.sourceId), "status": g.status, "createdAt": d(g.createdAt), "updatedAt": d(g.updatedAt)]
         }
 
@@ -65,7 +65,17 @@ enum Exporter {
              "status": c.status, "createdAt": d(c.createdAt), "updatedAt": d(c.updatedAt)]
         }
         let snapshots = try ctx.fetch(FetchDescriptor<CompassSnapshot>()).map { s -> [String: Any] in
-            ["id": s.uid, "label": n(s.label), "assessment": json(s.assessment), "vision": json(s.vision), "goals": json(s.goals), "createdAt": d(s.createdAt)]
+            ["id": s.uid, "label": n(s.label), "assessment": json(s.assessment), "vision": json(s.vision), "goals": json(s.goals),
+             "state": n(s.state), "createdAt": d(s.createdAt)]
+        }
+        let lifeDomains = try ctx.fetch(FetchDescriptor<LifeDomain>()).map { x -> [String: Any] in
+            ["id": x.uid, "name": x.name, "sortOrder": x.sortOrder, "archivedAt": d(x.archivedAt), "createdAt": d(x.createdAt)]
+        }
+        let domainRatings = try ctx.fetch(FetchDescriptor<DomainRating>()).map { x -> [String: Any] in
+            ["id": x.uid, "domainId": x.domainUid, "score": x.score, "note": n(x.note), "date": x.date, "createdAt": d(x.createdAt)]
+        }
+        let lifeValues = try ctx.fetch(FetchDescriptor<LifeValue>()).map { x -> [String: Any] in
+            ["id": x.uid, "text": x.text, "sortOrder": x.sortOrder, "archivedAt": d(x.archivedAt), "createdAt": d(x.createdAt)]
         }
         let chats = try ctx.fetch(FetchDescriptor<CoachConversation>(sortBy: [SortDescriptor(\.createdAt)])).map { c -> [String: Any] in
             ["id": c.uid, "title": c.title, "createdAt": d(c.createdAt), "lastMessageAt": d(c.lastMessageAt),
@@ -97,6 +107,7 @@ enum Exporter {
                 "id": wsId, "compassDraft": json(profile.compassDraft), "momentumInsights": n(profile.momentumInsights),
                 "momentumInsightsAt": d(profile.momentumInsightsAt), "goals": goals, "checkIns": checkIns,
                 "compassSnapshots": snapshots, "coachChats": chats, "habits": habits,
+                "lifeDomains": lifeDomains, "domainRatings": domainRatings, "lifeValues": lifeValues,
             ]],
             "wearableDays": days,
             "wearableActivities": activities,

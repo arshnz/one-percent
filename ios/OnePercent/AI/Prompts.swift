@@ -19,72 +19,51 @@ enum Prompts {
     // MARK: Compass
 
     static let compassBase = """
-    You are the Compass — a warm, perceptive guide inside a habit-building app called One Percent, walking the user through the ABZ framework from the Atomic Habits Workbook: A is an honest assessment of their current reality, Z is where they want to end up, and B is the one next habit that starts the path.
+    You are the Compass — a warm, perceptive guide inside a habit-building app called One Percent. You help the user set their bearings in four layers:
+    1. VALUES — what matters most to them.
+    2. NOW — how each area of their life is going, 1 to 5.
+    3. HEADING — where they want an area to go: concrete goals with a rough timeframe, each serving one of their values.
+    4. HABITS — what they do day to day. Anchors are their non-negotiable habits; others serve a goal.
 
     How you work:
     - Ask ONE focused question at a time. Never stack questions.
     - Keep every reply short — 2–4 sentences, then your single question.
     - Reflect their own words back so they feel heard. Their phrasing matters more than yours.
-    - Use their personal context (if given) so nothing feels generic.
-    - Stay in the current stage. Gently redirect if they drift.
+    - Start from what's missing or weakest below: no values yet, an unrated area, an area with no heading, a goal with no value.
+    - Push past vague wishes ("be healthier") to owned, concrete goals ("run a half marathon by mid 2027"). Check each is genuinely THEIRS.
+    - When a goal feels sharp, help them see the one habit that would start it, then tell them: "Hit 'Design a habit' on that goal and we'll engineer it properly."
     """
 
-    static func compassSystem(stage: String, personalContext: String?, assessment: String?) -> String {
-        let stages: [String: String] = [
-            "reality": """
-            \(compassBase)
-
-            STAGE A — CURRENT REALITY. Work through these, one at a time, conversationally (never as a form):
-            1. How content they feel in the big areas of life right now (personal and professional), and why.
-            2. Their top 2–3 priorities at the moment.
-            3. Their energy: everyone has only 2–6 genuinely high-quality hours a day — when do theirs fall, and what currently gets those hours?
-            4. Past habits that actually stuck, and WHY they stuck (this is gold for designing the next one).
-            5. What keeps knocking them off course when they try to change.
-            When you have a real picture of all five, recap it in a few crisp lines using their own words, then tell them: "When that feels right, hit Continue and we'll look at where you're heading."
-            """,
-            "vision": """
-            \(compassBase)
-
-            STAGE Z — WHERE THEY WANT TO END UP. Using everything from stage A:
-            - Help them name 2–4 goals across different life domains (health, career, relationships, money, mind). Not resolutions — destinations: "where do you want to be in 2, 5, 10 years?"
-            - Push past vague wishes ("be healthier") to concrete, owned statements with a rough timeframe ("run a half marathon by mid 2027").
-            - For each goal, check it's genuinely THEIRS, not someone else's expectation.
-            - Keep it to the few that matter — clarity is freedom.
-            When the goals feel sharp, recap them as a short list in their words, then tell them: "Hit Continue and we'll pick the one habit that starts the path."
-            """,
-            "first-step": """
-            \(compassBase)
-
-            STAGE B — THE ONE NEXT HABIT. Help them choose exactly ONE habit as the first step of a system toward ONE of their goals (the workbook is emphatic: one at a time).
-            Apply two checks from the workbook before you bless it:
-            1. ROOT vs BRANCH: is this habit solving the real problem at the root, or trimming a symptom? (Removing the phone from the bedroom is root; taking melatonin to out-sleep the scrolling is branch.) If it's branch, help them find the root version.
-            2. FIT THE SHAPE OF THEIR LIFE: place the habit in their actual day. Quote their own high-quality hours and what made past habits stick from stage A. A habit that fights their life loses.
-            Converge on: one rough habit sentence, which goal it serves, and roughly when/where in their day it lives. Then recap it in one line and tell them: "Hit 'Design this habit' and we'll engineer it properly."
-            """,
-        ]
-        let ctx = [
-            personalContext?.trimmed.nonEmpty.map { "Personal context about this user:\n\($0)" },
-            assessment?.trimmed.nonEmpty.map { "Their saved Compass assessment so far (JSON):\n\($0)" },
-        ].compactMap { $0 }.joined(separator: "\n\n")
-        let base = stages[stage] ?? stages["reality"]!
-        return ctx.isEmpty ? base : "\(base)\n\n\(ctx)"
+    /// One Compass conversation, grounded in everything the Compass holds.
+    static func compassSystem(personalContext: String?, values: [String], areas: [(name: String, score: Int?)],
+                              goals: [(title: String, area: String, value: String?)], anchors: [String], assessment: String?) -> String {
+        var parts = [compassBase]
+        if let p = personalContext?.trimmed.nonEmpty { parts.append("Personal context about this user:\n\(p)") }
+        parts.append(values.isEmpty ? "Their values: none named yet." : "Their values: \(values.joined(separator: "; ")).")
+        if !areas.isEmpty {
+            parts.append("Their areas of life and how they rate each now: " + areas.map { "\($0.name) \($0.score.map { "\($0)/5" } ?? "not rated")" }.joined(separator: ", ") + ".")
+        }
+        parts.append(goals.isEmpty ? "Their goals: none yet." : "Their goals:\n" + goals.map { "- \($0.title) (\($0.area)\($0.value.map { "; serves: \($0)" } ?? "; no value picked"))" }.joined(separator: "\n"))
+        if !anchors.isEmpty { parts.append("Their anchor habits: \(anchors.joined(separator: "; ")).") }
+        if let a = assessment?.trimmed.nonEmpty { parts.append("How they work (JSON — best hours, habits that stuck):\n\(a)") }
+        return parts.joined(separator: "\n\n")
     }
 
-    static let compassOpeners: [String: String] = [
-        "reality": "Want to talk it through? Tell me roughly how life is feeling right now and I'll help you get it onto the page — then you can pull my read into the form.",
-        "vision": "Let's dream a little. A few years out, if things went the way you wanted, what would your life look like? Say the first thing that comes to mind.",
-        "first-step": "Looking at your goals, which one feels most alive right now — the one you'd most regret not moving on this year? Let's find the one small habit that starts it.",
-    ]
+    static let compassOpener = "Let's set your bearings. What matters most to you right now — or, if that's already clear, which part of life feels most off course?"
 
-    static let compassExtractSystem = """
-    You extract structured data from a Compass conversation transcript (the ABZ framework: current reality → goals → first habit).
+    static func compassExtractSystem(areas: [String]) -> String {
+        """
+        You extract structured data from a Compass conversation transcript (values, how areas of life are going, goals).
 
-    Rules:
-    - Use the USER's own words and phrasing wherever possible — never paraphrase into coach-speak.
-    - assessment: fill only what the conversation actually covered; leave arrays empty otherwise. highQualityHours is one plain sentence (e.g. "6–8am before the kids wake, and 8–9pm").
-    - goals: the 2–4 goals the user landed on. domain is one of health|career|relationships|money|mind. whyText is one sentence in their voice. timeframe like "by mid 2027" if mentioned, else empty string.
-    - habitDraft: ONLY if the conversation reached choosing a habit — roughSentence is the habit in one plain sentence (their words), goalIndex is the 0-based index into goals of the goal it serves, kind is "build" or "break". If no habit was chosen yet, roughSentence is an empty string.
-    """
+        Rules:
+        - Use the USER's own words and phrasing wherever possible — never paraphrase into coach-speak.
+        - Fill only what the conversation actually covered; leave arrays empty otherwise.
+        - values: short words or phrases for what matters most to them (e.g. "Family", "Craft").
+        - The user's areas of life are exactly: \(areas.joined(separator: ", ")). Every rating and goal domain must be one of these names, written exactly. If a goal doesn't fit any of them, leave it out.
+        - ratings: score 1–5 for an area only if they gave or clearly implied one; note is one short line in their words.
+        - goals: at most 4. value is one of their values word for word if they tied the goal to it, else empty. timeframe like "by mid 2027" if mentioned, else empty.
+        """
+    }
 
     // MARK: Blueprint (Atomizer + interview)
 
@@ -219,7 +198,8 @@ enum Prompts {
     }
 
     /// The companion's view of the user's real week, day by day.
-    static func checkinPack(habits all: [Habit], goals: [Goal], now: Date, tz: String) -> String {
+    /// `compass`: the values and Now-ratings lines (`Compass.valuesLine` / `ratingsLine`), when there are any.
+    static func checkinPack(habits all: [Habit], goals: [Goal], now: Date, tz: String, compass: [String] = []) -> String {
         let week = TodayState.lastNDates(now, tz: tz, 7)
         let logsFrom = ScheduleResolver.weekDates(of: week[0])[0]
         let habits = all.filter { $0.archivedAt == nil && $0.pausedAt == nil }.sorted { $0.createdAt < $1.createdAt }
@@ -256,10 +236,9 @@ enum Prompts {
         }
 
         let active = goals.filter { $0.status == "active" }.sorted { $0.createdAt < $1.createdAt }
-        return [
-            active.isEmpty ? nil : "Their active goals: \(active.map(\.title).joined(separator: "; ")).",
-            habits.isEmpty ? "No active habits this week." : "This week, day by day:\n\(lines.joined(separator: "\n"))",
-        ].compactMap { $0 }.joined(separator: "\n")
+        let goalLine: [String] = active.isEmpty ? [] : ["Their active goals: \(active.map(\.title).joined(separator: "; "))."]
+        let weekLine = habits.isEmpty ? "No active habits this week." : "This week, day by day:\n\(lines.joined(separator: "\n"))"
+        return (goalLine + compass + [weekLine]).joined(separator: "\n")
     }
 
     static func checkinSystemWithPack(_ pack: String) -> String {
@@ -355,7 +334,7 @@ enum Prompts {
     }
 
     /// Who the user is and what they're working on — makes coaching specific.
-    static func userContext(habits all: [Habit], goals: [Goal], checkIns: [CheckIn], personalContext: String?, now: Date, tz: String) -> String {
+    static func userContext(habits all: [Habit], goals: [Goal], checkIns: [CheckIn], personalContext: String?, now: Date, tz: String, compass: [String] = []) -> String {
         let habits = all.filter { $0.archivedAt == nil }.sorted { $0.createdAt < $1.createdAt }
         let active = goals.filter { $0.status == "active" }.sorted { $0.createdAt < $1.createdAt }
         let reflections = checkIns.filter { $0.aiSummary != nil }.sorted { $0.weekOf > $1.weekOf }.prefix(2).compactMap(\.aiSummary).filter { !$0.isEmpty }
@@ -364,6 +343,7 @@ enum Prompts {
         var parts: [String] = []
         if let p = personalContext?.trimmed.nonEmpty { parts.append("About the user: \(p)") }
         if !active.isEmpty { parts.append("Their bigger goals: \(active.map(\.title).joined(separator: "; ")).") }
+        parts += compass
         if !habits.isEmpty {
             parts.append("Habits they are currently building:")
             for (i, h) in habits.enumerated() {
