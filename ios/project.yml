@@ -44,6 +44,10 @@ targets:
         com.apple.developer.icloud-container-identifiers: [iCloud.com.arshdeep.onepercent]
         com.apple.developer.icloud-services: [CloudKit]
         aps-environment: development
+        # Shared with the Today widget — see Shared/WidgetSnapshot.swift.
+        com.apple.security.application-groups: [group.com.arshdeep.onepercent]
+    dependencies:
+      - target: OnePercentWidget
     info:
       path: OnePercent/Info.plist
       properties:
@@ -86,6 +90,31 @@ targets:
       path: OnePercent/Info-Mac.plist
       properties:
         OPUsePrivateCloudCompute: false
+  # The home-screen widget. It reads a snapshot the app writes to the shared
+  # App Group folder; it never opens the SwiftData store.
+  OnePercentWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - OnePercentWidget
+      - OnePercent/Shared/WidgetSnapshot.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.arshdeep.onepercent.widget
+        PRODUCT_NAME: OnePercentWidget
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: One Percent
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+    entitlements:
+      path: OnePercentWidget/OnePercentWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.arshdeep.onepercent]
+    info:
+      path: OnePercentWidget/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   OnePercentTests:
     type: bundle.unit-test
     platform: iOS

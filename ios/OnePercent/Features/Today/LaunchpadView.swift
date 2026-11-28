@@ -107,6 +107,8 @@ struct LaunchpadView: View {
             .hidePhoneNavBar()
         }
         .onChange(of: scenePhase) { if scenePhase == .active { now = Date() } }
+        // The home-screen widget reads a snapshot of this screen.
+        .task(id: WidgetBridge.snapshot(payload, tz: tz)) { WidgetBridge.publish(payload, tz: tz) }
         // Replan notifications whenever anything they depend on changes.
         .task(id: reminderInputs) {
             let enabled = profiles.first?.remindersEnabled ?? true
