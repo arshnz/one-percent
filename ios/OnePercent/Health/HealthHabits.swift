@@ -11,14 +11,15 @@ import HealthKit
 enum HealthHabits {
     private static var running = false
 
-    /// Read the last week for every linked habit and vote the days that met
-    /// their line. Returns the titles of habits ticked for today.
+    /// Read the last week for every linked habit and vote the past days that
+    /// met their line and you didn't log. Today is never ticked — it only
+    /// lights a hint on the card. Returns the titles of habits backfilled.
     @discardableResult
     static func run(_ ctx: ModelContext, now: Date = Date()) async -> [String] {
         guard HealthSync.isAvailable, !running else { return [] }
         let habits = (try? ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil && $0.pausedAt == nil && $0.healthMetric != nil }))) ?? []
         let linked = habits.filter { $0.kind == "build" }
-        guard !linked.isEmpty else { return [] }
+        guard !linked.isEmpty else { HealthHints.shared.metToday = []; return [] }
         running = true
         defer { running = false }
 
@@ -28,22 +29,30 @@ enum HealthHabits {
         let today = LocalDate.today(tz: tz, now: now)
         let start = cal.startOfDay(for: now.addingTimeInterval(-6 * 86_400))
 
-        var tickedToday: [String] = []
+        var backfilled: [String] = []
+        var metToday: Set<String> = []
         for h in linked {
             guard let metric = h.healthMetric.flatMap(HealthMetric.init(rawValue:)) else { continue }
             // One metric failing (access never granted, say) doesn't stop the rest.
             guard let readings = try? await readings(metric, workoutType: h.healthWorkoutType, from: start, to: now, tz: tz, cal: cal) else { continue }
+            let threshold = h.healthThreshold ?? metric.defaultThreshold
+            let logged = Set((h.logs ?? []).map(\.date))
             let days = HealthTick.days(
-                readings: readings, threshold: h.healthThreshold ?? metric.defaultThreshold, today: today,
-                logged: Set((h.logs ?? []).map(\.date)), declined: Set(JSONText.strings(h.healthDeclined)),
+                readings: readings, threshold: threshold, today: today,
+                logged: logged, declined: Set(JSONText.strings(h.healthDeclined)),
                 schedule: Schedule(h), bounds: ScheduleBounds(h, tz: tz)
             )
-            for day in days {
-                guard (try? DailyLoop.vote(h, status: "target", date: day, source: "health", today: today, now: now, ctx: ctx)) != nil else { continue }
-                if day == today { tickedToday.append(h.title) }
+            var ticked = false
+            for day in days where (try? DailyLoop.vote(h, status: "target", date: day, source: "health", today: today, now: now, ctx: ctx)) != nil {
+                ticked = true
+            }
+            if ticked { backfilled.append(h.action?.trimmed.nonEmpty ?? TodayState.shortName(h.title)) }
+            if HealthTick.metToday(readings: readings, threshold: threshold, today: today, logged: logged, schedule: Schedule(h), bounds: ScheduleBounds(h, tz: tz)) {
+                metToday.insert(h.uid)
             }
         }
-        return tickedToday
+        HealthHints.shared.metToday = metToday
+        return backfilled
     }
 
     /// Per local date, the day's total in the metric's unit.

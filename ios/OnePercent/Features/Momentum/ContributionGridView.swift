@@ -1,8 +1,8 @@
 import SwiftUI
 
-// A habit's day-by-day grid — a port of ContributionGrid.tsx. Ink for a vote,
-// ink-and-amber stripes for a fail-safe, a little climbing line for a saved
-// miss, grey for a rest day, an empty square for a miss.
+// A habit's day-by-day grid. Ink for a vote — the 2-minute fail-safe and a
+// saved miss (skipped, then back the very next day owed) look the same — grey
+// for a rest day, an empty square for a miss.
 struct ContributionGridView: View {
     let cells: [MomentumData.Cell]
     /// When set, the parent owns the range picker so every habit card doesn't
@@ -55,11 +55,9 @@ struct ContributionGridView: View {
     }
 
     static func summary(_ cells: [MomentumData.Cell]) -> String {
-        let votes = cells.filter { $0.count > 0 && $0.status != "failsafe" }.count
-        let failsafes = cells.filter { $0.count > 0 && $0.status == "failsafe" }.count
-        let misses = cells.filter { $0.count == 0 && $0.scheduled }.count
-        var parts = ["Last \(cells.count) days: \(votes) \(votes == 1 ? "vote" : "votes")"]
-        if failsafes > 0 { parts.append("\(failsafes) fail-safe") }
+        let votes = cells.filter { $0.count > 0 || $0.wasSavedMiss }.count
+        let misses = cells.filter { $0.count == 0 && $0.scheduled && !$0.wasSavedMiss }.count
+        var parts = ["Last \(cells.count) days: \(votes) done"]
         parts.append("\(misses) missed")
         return parts.joined(separator: ", ")
     }
@@ -132,21 +130,8 @@ private struct GridBody: View {
 
     @ViewBuilder private func cell(_ c: MomentumData.Cell) -> some View {
         let shape = RoundedRectangle(cornerRadius: 3, style: .continuous)
-        if c.count > 0 && c.status == "failsafe" {
-            Stripes().clipShape(shape).frame(width: size, height: size)
-        } else if c.count > 0 {
+        if c.count > 0 || c.wasSavedMiss {
             shape.fill(Theme.ink).frame(width: size, height: size)
-        } else if c.wasSavedMiss {
-            shape.fill(Theme.accentSoft)
-                .overlay(shape.stroke(Theme.amber.opacity(0.6), lineWidth: 0.75))
-                .overlay(
-                    Path { p in
-                        p.move(to: CGPoint(x: 1.5, y: 11)); p.addLine(to: CGPoint(x: 4.5, y: 8))
-                        p.addLine(to: CGPoint(x: 6.5, y: 10)); p.addLine(to: CGPoint(x: 9.5, y: 3)); p.addLine(to: CGPoint(x: 12.5, y: 4))
-                    }
-                    .stroke(Theme.gold, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-                )
-                .frame(width: size, height: size)
         } else if !c.scheduled {
             shape.fill(Theme.rest).frame(width: size, height: size)
         } else {
@@ -155,29 +140,11 @@ private struct GridBody: View {
     }
 }
 
-/// Fail-safe: ink with amber diagonal stripes.
-private struct Stripes: View {
-    var body: some View {
-        Canvas { ctx, size in
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(hex: 0x211F1B)))
-            var x: CGFloat = -size.height
-            while x < size.width {
-                var p = Path()
-                p.move(to: CGPoint(x: x, y: size.height)); p.addLine(to: CGPoint(x: x + size.height, y: 0))
-                ctx.stroke(p, with: .color(Color(hex: 0xF5D24F)), lineWidth: 2.5)
-                x += 5
-            }
-        }
-    }
-}
-
 /// The legend that sits over the per-habit grids.
 struct GridLegend: View {
     var body: some View {
         FlowLayout(spacing: 12) {
-            item("Target hit") { RoundedRectangle(cornerRadius: 2).fill(Theme.ink) }
-            item("Fail-safe") { Stripes().clipShape(RoundedRectangle(cornerRadius: 2)) }
-            item("Saved miss") { RoundedRectangle(cornerRadius: 2).fill(Theme.accentSoft).overlay(RoundedRectangle(cornerRadius: 2).stroke(Theme.amber.opacity(0.6))) }
+            item("Done") { RoundedRectangle(cornerRadius: 2).fill(Theme.ink) }
             item("Rest day") { RoundedRectangle(cornerRadius: 2).fill(Theme.rest) }
             item("Miss") { RoundedRectangle(cornerRadius: 2).fill(Theme.card).overlay(RoundedRectangle(cornerRadius: 2).stroke(Theme.line)) }
         }

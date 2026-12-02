@@ -1,3 +1,4 @@
+import Observation
 import Foundation
 
 // Habits Apple Health can tick for you — "Meditate" linked to mindful minutes,
@@ -113,15 +114,15 @@ nonisolated enum HealthMetric: String, CaseIterable, Identifiable, Sendable {
         return unit.isEmpty ? n : "\(n) \(unit)"
     }
 
-    /// The line the habit card and editor show: "Ticks itself at 10 min of mindful minutes".
+    /// The line the habit card and editor show: "Health backs you up at 10 min of mindful minutes".
     func rule(_ threshold: Double, workoutType: String?) -> String {
         switch self {
-        case .weighIn: return "Ticks itself when Health records a weigh-in"
+        case .weighIn: return "Health backs you up when it records a weigh-in"
         case .workout:
             let kind = workoutType.flatMap { t in Self.workoutTypes.first { $0.key == t }?.label.lowercased() }
-            return "Ticks itself after a \(format(threshold)) \(kind ?? "workout")"
-        case .sleep: return "Ticks itself after \(format(threshold)) asleep"
-        default: return "Ticks itself at \(format(threshold)) of \(label.lowercased())"
+            return "Health backs you up after a \(format(threshold)) \(kind ?? "workout")"
+        case .sleep: return "Health backs you up after \(format(threshold)) asleep"
+        default: return "Health backs you up at \(format(threshold)) of \(label.lowercased())"
         }
     }
 }
@@ -130,14 +131,16 @@ nonisolated enum HealthTick {
     /// The days Health should tick: met the threshold, inside the 7-day edit
     /// window, a day the schedule asks for, with nothing logged yet (hand-logged
     /// days, misses included, are never overwritten) and not one the person
-    /// already undid.
+    /// already undid. Never today: today is yours to tick by hand, for the
+    /// pleasure of it. Health is the backstop — it fills a day in only once the
+    /// day is over and you didn't.
     static func days(
         readings: [String: Double], threshold: Double, today: String,
         logged: Set<String>, declined: Set<String>, schedule: Schedule, bounds: ScheduleBounds
     ) -> [String] {
         readings.compactMap { date, value -> String? in
             guard value >= threshold,
-                  date <= today, date >= LocalDate.shift(today, by: -6),
+                  date < today, date >= LocalDate.shift(today, by: -6),
                   !logged.contains(date), !declined.contains(date),
                   bounds.eligible(date) else { return nil }
             // A weekly quota takes reps on any day; fixed days only on those days.
@@ -146,4 +149,22 @@ nonisolated enum HealthTick {
         }
         .sorted()
     }
+
+    /// Health already shows today's line met, but it's left for you to tick.
+    static func metToday(
+        readings: [String: Double], threshold: Double, today: String,
+        logged: Set<String>, schedule: Schedule, bounds: ScheduleBounds
+    ) -> Bool {
+        guard let v = readings[today], v >= threshold, !logged.contains(today), bounds.eligible(today) else { return false }
+        if case .days(let days) = schedule, !days.contains(LocalDate.weekday(today)) { return false }
+        return true
+    }
+}
+
+/// Which habits Health says are already done today — so Today can nudge you to
+/// tick them yourself. Refreshed each time HealthHabits runs.
+@MainActor @Observable
+final class HealthHints {
+    static let shared = HealthHints()
+    var metToday: Set<String> = []
 }

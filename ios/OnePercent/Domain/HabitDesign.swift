@@ -27,6 +27,7 @@ struct HabitDraft: Equatable {
     var replacementAction = ""
     var frictionDevice = ""
     var title = ""
+    var action = ""
     var whyText = ""
     var whyImageData: Data?
     var cueType = "habit_stack"
@@ -64,7 +65,7 @@ struct HabitDraft: Equatable {
     var taper: Bool { breaking && breakMode == "taper" }
 
     static func == (a: Self, b: Self) -> Bool {
-        a.title == b.title && a.kind == b.kind && a.goal === b.goal && a.extraPhases == b.extraPhases && a.setbacks == b.setbacks
+        a.title == b.title && a.action == b.action && a.kind == b.kind && a.goal === b.goal && a.extraPhases == b.extraPhases && a.setbacks == b.setbacks
             && a.failSafeAction == b.failSafeAction && a.targetText == b.targetText && a.days == b.days && a.scheduleType == b.scheduleType
             // SwiftUI skips redrawing on "equal" state, so a field the editor
             // shows only through a custom Binding has to be compared here.
@@ -85,6 +86,7 @@ struct HabitDraft: Equatable {
         replacementAction = h.replacementAction ?? ""
         frictionDevice = h.frictionDevice ?? ""
         title = h.title
+        action = h.action ?? ""
         whyText = h.whyText ?? ""
         whyImageData = h.whyImageData
         cueType = h.cueType
@@ -191,6 +193,7 @@ enum HabitDesign {
         h.replacementAction = breaking ? clean(d.replacementAction) : nil
         h.frictionDevice = breaking ? clean(d.frictionDevice) : nil
         h.title = d.title.trimmed
+        h.action = clean(d.action)
         h.whyText = clean(d.whyText)
         h.whyImageData = d.whyImageData
         h.cueType = d.cueType

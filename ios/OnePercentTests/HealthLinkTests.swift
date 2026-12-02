@@ -17,15 +17,23 @@ struct HealthTickTests {
             readings: ["2026-11-02": 12, "2026-11-01": 9.5, "2026-10-31": 10],
             threshold: 10, today: today, logged: [], declined: [], schedule: every, bounds: open
         )
-        #expect(days == ["2026-10-31", "2026-11-02"])
+        // Today met the line too, but today is left for you to tick by hand.
+        #expect(days == ["2026-10-31"])
+    }
+
+    @Test func todayIsOnlyAHint() {
+        let readings = ["2026-11-02": 12.0]
+        #expect(HealthTick.metToday(readings: readings, threshold: 10, today: today, logged: [], schedule: every, bounds: open))
+        #expect(!HealthTick.metToday(readings: readings, threshold: 10, today: today, logged: [today], schedule: every, bounds: open))
+        #expect(!HealthTick.metToday(readings: readings, threshold: 15, today: today, logged: [], schedule: every, bounds: open))
     }
 
     @Test func neverTouchesALoggedOrUndoneDay() {
         let days = HealthTick.days(
-            readings: ["2026-11-02": 20, "2026-11-01": 20, "2026-10-31": 20],
-            threshold: 10, today: today, logged: ["2026-11-02"], declined: ["2026-11-01"], schedule: every, bounds: open
+            readings: ["2026-11-01": 20, "2026-10-31": 20, "2026-10-30": 20],
+            threshold: 10, today: today, logged: ["2026-11-01"], declined: ["2026-10-31"], schedule: every, bounds: open
         )
-        #expect(days == ["2026-10-31"])
+        #expect(days == ["2026-10-30"])
     }
 
     @Test func staysInsideTheWeekAndTheHabitsLife() {
@@ -39,13 +47,13 @@ struct HealthTickTests {
     }
 
     @Test func respectsFixedDaysButNotAWeeklyQuota() {
-        let readings = ["2026-11-02": 20.0, "2026-11-01": 20]  // Mon, Sun
+        let readings = ["2026-10-30": 20.0, "2026-11-01": 20]  // Fri, Sun
         let weekdays = HealthTick.days(readings: readings, threshold: 10, today: today, logged: [], declined: [],
                                        schedule: .days([1, 2, 3, 4, 5]), bounds: open)
-        #expect(weekdays == ["2026-11-02"])
+        #expect(weekdays == ["2026-10-30"])
         let quota = HealthTick.days(readings: readings, threshold: 10, today: today, logged: [], declined: [],
                                     schedule: .weekly(quota: 3), bounds: open)
-        #expect(quota == ["2026-11-01", "2026-11-02"])
+        #expect(quota == ["2026-10-30", "2026-11-01"])
     }
 
     @Test func emptyReadingsTickNothing() {

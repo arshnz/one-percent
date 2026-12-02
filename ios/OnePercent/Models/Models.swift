@@ -89,6 +89,9 @@ import SwiftData
     var checkStyle: String = "hold"
     var checkQuestion: String?
     var title: String = ""
+    /// The verb Today leads with ("Meditate", "Skip the scroll"); the title
+    /// is the identity behind it. Nil on older habits until backfilled.
+    var action: String?
     var whyText: String?
     var whyImageData: Data?
     var anchorRoutine: String?

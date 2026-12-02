@@ -145,6 +145,9 @@ struct ArchitectView: View {
             Field(breaking ? "Habit you’re breaking" : "Habit (identity or name)") {
                 TextField(breaking ? "I am someone who is free of late-night scrolling" : "I am someone who moves every day", text: $d.title, axis: .vertical)
             }
+            Field(breaking ? "Action (what you do instead)" : "Action (a verb, shown on Today)") {
+                TextField(breaking ? "Skip the scroll" : "Go for a walk", text: $d.action)
+            }
 
             if editing != nil && !needsTarget {
                 Text("This habit’s current phase has graduated. Define the next \(breaking ? "milestone" : "target") from its detail card on Today.")

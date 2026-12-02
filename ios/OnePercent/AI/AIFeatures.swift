@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import FoundationModels
 
 // The AI surfaces, each a port of its web counterpart, and their registration
 // into the slots the screens expose.
@@ -384,7 +385,7 @@ struct BlueprintInterviewView: View {
 
     private func draftHandOff() -> HandOff {
         let body = Prompts.blueprintDraftPrompt(messages, personalContext: profiles.first?.personalContext, assessment: profiles.first?.assessment)
-            + "\n\nReply with ONLY a JSON object with these keys: identityStatement, why, cueType (habit_stack|time|location), anchorRoutine, cueTime, cueLocation, failSafeAction, celebration, temptationBundle, nightstandRule"
+            + "\n\nReply with ONLY a JSON object with these keys: identityStatement, action (short imperative verb phrase, 1 to 3 words, e.g. Meditate), why, cueType (habit_stack|time|location), anchorRoutine, cueTime, cueLocation, failSafeAction, celebration, temptationBundle, nightstandRule"
             + (breaking ? ", breakMode (abstain|taper), avoidTrigger, replacementAction, frictionDevice" : "")
             + ", phases (array of {targetText, definitionOfDone, targetCount, dailyLimit})."
         return HandOff(title: "Hand off the blueprint", prompt: HandOff.compose(system: Prompts.blueprintDraftSystem(kind: kind), body: body), pasteLabel: "Paste the JSON they send back")
@@ -393,7 +394,7 @@ struct BlueprintInterviewView: View {
 
 /// A blueprint pasted back from another AI — every field optional.
 struct PastedBlueprint: Decodable {
-    var identityStatement, why, cueType, anchorRoutine, cueTime, cueLocation, failSafeAction: String?
+    var identityStatement, action, why, cueType, anchorRoutine, cueTime, cueLocation, failSafeAction: String?
     var celebration, temptationBundle, nightstandRule, breakMode, avoidTrigger, replacementAction, frictionDevice: String?
     var phases: [Step]?
 
@@ -406,7 +407,7 @@ struct PastedBlueprint: Decodable {
 
     func draft(kind: String, goal: Goal?) -> HabitDraft {
         let out = BlueprintOut(
-            identityStatement: identityStatement ?? "", why: why ?? "", cueType: cueType ?? "habit_stack", anchorRoutine: anchorRoutine ?? "",
+            identityStatement: identityStatement ?? "", action: action ?? "", why: why ?? "", cueType: cueType ?? "habit_stack", anchorRoutine: anchorRoutine ?? "",
             cueTime: cueTime ?? "", cueLocation: cueLocation ?? "", failSafeAction: failSafeAction ?? "", celebration: celebration ?? "",
             temptationBundle: temptationBundle ?? "", nightstandRule: nightstandRule ?? "", breakMode: breakMode ?? "",
             avoidTrigger: avoidTrigger ?? "", replacementAction: replacementAction ?? "", frictionDevice: frictionDevice ?? "",
@@ -545,5 +546,46 @@ extension CompassPull {
             guard let t = g["title"] as? String, let d = g["domain"] as? String else { return nil }
             return .init(title: t, domain: d, value: g["value"] as? String ?? "", timeframe: g["timeframe"] as? String ?? "")
         }
+    }
+}
+
+// MARK: - Action backfill
+
+@Generable
+struct ActionOut {
+    @Guide(description: "a short imperative verb phrase, 1 to 3 words, no numbers or times, e.g. Meditate, Go for a walk, Train, Skip the scroll")
+    var action: String
+}
+
+/// Habits made before Today led with a verb have only an identity title.
+/// Once per habit, ask the model for the action behind it. A habit the person
+/// later clears by hand stays cleared — each uid is tried until it succeeds,
+/// then never again.
+enum ActionBackfill {
+    private static let doneKey = "action-backfill-done"
+
+    @MainActor static func run(_ ctx: ModelContext) async {
+        guard AIEngine.status.isAvailable else { return }
+        let defaults = UserDefaults.standard
+        var done = Set(defaults.stringArray(forKey: doneKey) ?? [])
+        let habits = (try? ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil }))) ?? []
+        for h in habits where h.action?.trimmed.nonEmpty == nil && !done.contains(h.uid) {
+            let target = h.sortedPhases.first { $0.status == "active" || $0.status == "ready" }?.targetText ?? ""
+            var facts = ["Identity: \(h.title)", "Daily target: \(target)", "2-minute version: \(h.failSafeAction)"]
+            if h.kind == "break" {
+                facts.append("This is a habit being BROKEN. Name what they do instead, or the act of resisting.")
+                if let r = h.replacementAction?.trimmed.nonEmpty { facts.append("Instead they will: \(r)") }
+            }
+            let system = "You turn a habit into the short command shown on a to-do card: an imperative verb phrase of 1 to 3 words, plain and specific, no numbers, no times, no punctuation."
+            guard let out = try? await AIEngine.generate(ActionOut.self, system: system, prompt: facts.joined(separator: "\n")) else { continue }
+            let raw: String = out.action.trimmed
+            let action: String = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".!"))
+            guard !action.isEmpty, action.count <= 40 else { continue }
+            let first: String = String(action.prefix(1)).uppercased()
+            h.action = first + String(action.dropFirst())
+            done.insert(h.uid)
+        }
+        try? ctx.save()
+        defaults.set(Array(done), forKey: doneKey)
     }
 }

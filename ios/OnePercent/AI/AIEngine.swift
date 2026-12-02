@@ -168,6 +168,8 @@ enum AIEngine {
 struct BlueprintOut {
     @Guide(description: "present tense identity, e.g. I am someone who…")
     var identityStatement: String
+    @Guide(description: "the action as a short imperative verb phrase, 1 to 3 words, no numbers, e.g. Meditate, Go for a walk, Skip the scroll")
+    var action: String
     @Guide(description: "one emotionally resonant sentence in the user's voice")
     var why: String
     @Guide(description: "habit_stack, time or location", .anyOf(["habit_stack", "time", "location"]))
@@ -210,6 +212,7 @@ extension BlueprintOut {
         d.replacementAction = replacementAction
         d.frictionDevice = frictionDevice
         d.title = identityStatement.nonEmpty ?? d.title
+        d.action = action.nonEmpty ?? d.action
         d.whyText = why.nonEmpty ?? d.whyText
         d.cueType = ["habit_stack", "time", "location"].contains(cueType) ? cueType : "habit_stack"
         d.anchorRoutine = anchorRoutine

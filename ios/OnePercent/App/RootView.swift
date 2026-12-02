@@ -96,7 +96,8 @@ struct MainTabView: View {
             _ = WidgetBridge.flushPending(ctx: ctx, tz: tz)
             Task {
                 let ticked = await HealthHabits.run(ctx)
-                if !ticked.isEmpty { toasts.show("Ticked from Apple Health: \(ticked.joined(separator: ", "))", icon: "heart") }
+                if !ticked.isEmpty { toasts.show("Apple Health saved your chain: \(ticked.joined(separator: ", "))", icon: "heart") }
+                await ActionBackfill.run(ctx)
             }
         }
         #endif

@@ -84,11 +84,8 @@ struct HabitRowView: View {
                                         .foregroundStyle(accent)
                                         .accessibilityHidden(true)
                                 }
-                                Text(TodayState.shortName(h.title))
-                                    .font(.serif(16.5))
-                                    .foregroundStyle(done ? Theme.muted : Theme.ink)
-                                    .strikethrough(done, color: Theme.faint)
-                                    .lineLimit(2)
+                                headline
+                                    .lineLimit(3)
                                     .multilineTextAlignment(.leading)
                                 if h.healthMetric != nil {
                                     Image(systemName: "heart.fill")
@@ -98,11 +95,13 @@ struct HabitRowView: View {
                                 }
                             }
 
-                            Text(subtitle)
-                                .font(.ui(12.5))
-                                .foregroundStyle(relapsedToday ? Theme.red : Theme.muted)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
+                            if action == nil || !detailInline {
+                                Text(subtitle)
+                                    .font(.ui(12.5))
+                                    .foregroundStyle(relapsedToday ? Theme.red : Theme.muted)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
 
                             if !done, let when = whenInfo {
                                 HStack(spacing: 4) {
@@ -115,6 +114,23 @@ struct HabitRowView: View {
                                 }
                                 .foregroundStyle(Theme.faint)
                                 .padding(.top, 1)
+                            }
+
+                            if healthHasIt {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "heart.fill").font(.ui(9.5)).accessibilityHidden(true)
+                                    Text("Apple Health says done — tick it")
+                                        .font(.ui(11.5, weight: .medium))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(Theme.green)
+                            }
+
+                            if action != nil {
+                                Text(TodayState.shortName(h.title))
+                                    .font(.serif(12.5).italic())
+                                    .foregroundStyle(Theme.faint)
+                                    .lineLimit(1)
                             }
 
                             if danger || (wp != nil && !done && (wp?.remaining ?? 0) > 0) {
@@ -192,14 +208,44 @@ struct HabitRowView: View {
         }
     }
 
+    // MARK: Headline
+
+    /// Health already shows today's line met; it's yours to tick.
+    private var healthHasIt: Bool { !done && !relapsedToday && HealthHints.shared.metToday.contains(h.uid) }
+
+    /// The verb the card leads with, when the habit has one.
+    private var action: String? { h.action?.trimmed.nonEmpty }
+
+    /// Plain "go do it" state: the target rides on the action line
+    /// ("Meditate · 8 minutes"). Yes/no questions, taper caps, relapses and
+    /// done states keep their own line under it.
+    private var detailInline: Bool { !done && !relapsedToday && !taper && !yesNo }
+
+    /// The target, unless it already starts with the action's verb ("Walk 15
+    /// mins" under "Walk") — then the target says it all.
+    private var targetRepeatsAction: Bool {
+        guard let a = action?.split(separator: " ").first?.lowercased() else { return false }
+        return target.lowercased().hasPrefix(a)
+    }
+
+    private var headline: Text {
+        let style = { (t: Text) in t.font(.serif(16.5)).foregroundStyle(done ? Theme.muted : Theme.ink).strikethrough(done, color: Theme.faint) }
+        guard let action else { return style(Text(TodayState.shortName(h.title))) }
+        if detailInline && targetRepeatsAction { return style(Text(target)) }
+        guard detailInline else { return style(Text(action)) }
+        return style(Text(action)) + Text("  ·  \(target)").font(.ui(13)).foregroundStyle(Theme.muted)
+    }
+
     // MARK: Subtitle, Timing & Badges
 
     private var rowAccessibilityLabel: String {
         var parts: [String] = []
         if h.isAnchor { parts.append("Anchor") }
-        parts.append(TodayState.shortName(h.title))
+        parts.append(action ?? TodayState.shortName(h.title))
         parts.append(subtitle)
+        if action != nil { parts.append(TodayState.shortName(h.title)) }
         if !done, let when = whenInfo { parts.append(when.text) }
+        if healthHasIt { parts.append("Apple Health says done, tick it") }
         if danger { parts.append("Never miss twice") }
         if let wp, !done, wp.remaining > 0 {
             parts.append(wp.obligatedToday ? "\(wp.hits) of \(wp.quota) this week, due today" : "\(wp.hits) of \(wp.quota) this week")
