@@ -125,7 +125,7 @@ struct LaunchpadView: View {
                         quoteFooter
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 6)
                 .padding(.bottom, 32)
             }
             .background(Theme.bg)

@@ -21,13 +21,6 @@ struct HealthTickTests {
         #expect(days == ["2026-10-31"])
     }
 
-    @Test func todayIsOnlyAHint() {
-        let readings = ["2026-11-02": 12.0]
-        #expect(HealthTick.metToday(readings: readings, threshold: 10, today: today, logged: [], schedule: every, bounds: open))
-        #expect(!HealthTick.metToday(readings: readings, threshold: 10, today: today, logged: [today], schedule: every, bounds: open))
-        #expect(!HealthTick.metToday(readings: readings, threshold: 15, today: today, logged: [], schedule: every, bounds: open))
-    }
-
     @Test func neverTouchesALoggedOrUndoneDay() {
         let days = HealthTick.days(
             readings: ["2026-11-01": 20, "2026-10-31": 20, "2026-10-30": 20],

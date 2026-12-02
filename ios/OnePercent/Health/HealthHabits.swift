@@ -12,14 +12,14 @@ enum HealthHabits {
     private static var running = false
 
     /// Read the last week for every linked habit and vote the past days that
-    /// met their line and you didn't log. Today is never ticked — it only
-    /// lights a hint on the card. Returns the titles of habits backfilled.
+    /// met their line and you didn't log. Today is never ticked — it's yours
+    /// to tick by hand. Returns the names of habits backfilled.
     @discardableResult
     static func run(_ ctx: ModelContext, now: Date = Date()) async -> [String] {
         guard HealthSync.isAvailable, !running else { return [] }
         let habits = (try? ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil && $0.pausedAt == nil && $0.healthMetric != nil }))) ?? []
         let linked = habits.filter { $0.kind == "build" }
-        guard !linked.isEmpty else { HealthHints.shared.metToday = []; return [] }
+        guard !linked.isEmpty else { return [] }
         running = true
         defer { running = false }
 
@@ -30,7 +30,6 @@ enum HealthHabits {
         let start = cal.startOfDay(for: now.addingTimeInterval(-6 * 86_400))
 
         var backfilled: [String] = []
-        var metToday: Set<String> = []
         for h in linked {
             guard let metric = h.healthMetric.flatMap(HealthMetric.init(rawValue:)) else { continue }
             // One metric failing (access never granted, say) doesn't stop the rest.
@@ -47,11 +46,7 @@ enum HealthHabits {
                 ticked = true
             }
             if ticked { backfilled.append(h.action?.trimmed.nonEmpty ?? TodayState.shortName(h.title)) }
-            if HealthTick.metToday(readings: readings, threshold: threshold, today: today, logged: logged, schedule: Schedule(h), bounds: ScheduleBounds(h, tz: tz)) {
-                metToday.insert(h.uid)
-            }
         }
-        HealthHints.shared.metToday = metToday
         return backfilled
     }
 

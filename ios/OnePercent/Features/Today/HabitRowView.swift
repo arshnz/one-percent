@@ -1,10 +1,14 @@
 import SwiftUI
 import SwiftData
+#if canImport(UIKit)
+import UIKit
+#endif
 
-// Compact Today row for fast daily logging.
-// Tap the trailing control to log immediately; tap the row body to open the
-// full habit detail sheet; long-press anywhere for quick actions (fail-safe,
-// miss, pin anchor, edit, pause).
+// Compact Today row for daily logging.
+// Press and hold anywhere on an open card to cast the vote — the card fills
+// from the left and the ring closes; a quick tap opens the habit's detail
+// sheet (fail-safe, miss, edit, pause live there). Yes/no, taper, done and
+// missed cards keep their buttons and the long-press quick menu.
 struct HabitRowView: View {
     let item: HabitToday
     let today: String
@@ -33,6 +37,22 @@ struct HabitRowView: View {
     @State private var sheet: Sheet?
     @State private var voteTick = 0
     @State private var confirmPause = false
+    @State private var holding = false
+    @State private var holdProgress: CGFloat = 0
+    /// When the current press began. Letting go of a hold early also fires the
+    /// tap gesture, so a press longer than a quick tap mustn't open details.
+    @State private var pressStart: Date?
+    @State private var ignoreTapUntil = Date.distantPast
+    /// The ticks that speed up under the thumb while holding.
+    @State private var buildUp: Task<Void, Never>?
+    /// The beat between the fill completing and the card moving to Done:
+    /// the fill flashes and the ring pops into a check.
+    @State private var landed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Long enough that a vote is never cast by accident, short enough to
+    /// feel like a squeeze rather than a wait.
+    private static let holdSeconds = 1.0
     @AppStorage("never-miss-twice-dismissed") private var bannerDismissals = "{}"
 
     private var h: Habit { item.habit }
@@ -55,6 +75,10 @@ struct HabitRowView: View {
         return true
     }
 
+    /// The plain "go do it" card: hold anywhere to cast the vote. Yes/no,
+    /// taper, done and missed cards keep their buttons and the quick menu.
+    private var holdable: Bool { !done && !relapsedToday && !taper && !yesNo }
+
     private var isGrayedOut: Bool { wp.map { $0.remaining == 0 && !done } ?? (!isRequiredToday && !done) }
     private var bannerDismissed: Bool { JSONText.decode([String: String].self, bannerDismissals, default: [:])[h.uid] == today }
     private var danger: Bool { isRequiredToday && !done && item.wasPreviousMissed && !bannerDismissed }
@@ -63,7 +87,7 @@ struct HabitRowView: View {
         HStack(spacing: 10) {
             // Left + center body: tap opens the full detail sheet.
             VStack(alignment: .leading, spacing: 4) {
-                Button { onOpenDetail(h) } label: {
+                Group {
                     HStack(spacing: 10) {
                         RoundedRectangle(cornerRadius: 2, style: .continuous)
                             .fill(accent)
@@ -71,7 +95,7 @@ struct HabitRowView: View {
                             .padding(.vertical, 2)
                             .accessibilityHidden(true)
 
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
                                 if h.isAnchor {
                                     Image(systemName: "pin.fill")
@@ -116,23 +140,6 @@ struct HabitRowView: View {
                                 .padding(.top, 1)
                             }
 
-                            if healthHasIt {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "heart.fill").font(.ui(9.5)).accessibilityHidden(true)
-                                    Text("Apple Health says done — tick it")
-                                        .font(.ui(11.5, weight: .medium))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(Theme.green)
-                            }
-
-                            if action != nil {
-                                Text(TodayState.shortName(h.title))
-                                    .font(.serif(12.5).italic())
-                                    .foregroundStyle(Theme.faint)
-                                    .lineLimit(1)
-                            }
-
                             if danger || (wp != nil && !done && (wp?.remaining ?? 0) > 0) {
                                 HStack(spacing: 6) {
                                     if danger {
@@ -151,11 +158,15 @@ struct HabitRowView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(rowAccessibilityLabel)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Double-tap for habit details")
+                .accessibilityAction { onOpenDetail(h) }
                 .accessibilityActions {
+                    if holdable {
+                        Button(breaking ? "Log a clean day" : "Cast your vote") { complete(failSafe: false) }
+                    }
                     if !done && !relapsedToday && !taper {
                         Button(breaking ? "Log 2-minute resist" : "Log fail-safe") { complete(failSafe: true) }
                     }
@@ -185,10 +196,21 @@ struct HabitRowView: View {
 
             trailingControl
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .padding(.vertical, 12)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 16)
+        .background {
+            // The hold fills the card from the left in the habit's colour.
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            ZStack(alignment: .leading) {
+                Theme.card
+                GeometryReader { g in
+                    accent.opacity(landed ? 0.5 : 0.28)
+                        .frame(width: g.size.width * holdProgress)
+                }
+            }
+            .clipShape(shape)
+        }
         .shadow(color: .black.opacity(0.04), radius: 10, y: 4)
         .overlay {
             if h.isAnchor && !done && !isGrayedOut {
@@ -197,8 +219,35 @@ struct HabitRowView: View {
             }
         }
         .opacity(done ? 0.72 : isGrayedOut ? 0.6 : 1)
+        .scaleEffect(holding ? 0.985 : landed && !reduceMotion ? 1.015 : 1)
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: holding)
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .contextMenu { contextMenuItems }
+        .onTapGesture {
+            guard Date() >= ignoreTapUntil else { return }
+            onOpenDetail(h)
+        }
+        .onLongPressGesture(minimumDuration: Self.holdSeconds, maximumDistance: 24) {
+            guard holdable, !landed else { return }
+            land()
+        } onPressingChanged: { pressing in
+            if pressing {
+                pressStart = Date()
+            } else if let start = pressStart {
+                if Date().timeIntervalSince(start) > 0.3 { ignoreTapUntil = Date().addingTimeInterval(0.4) }
+                pressStart = nil
+            }
+            guard holdable, !landed else { return }
+            holding = pressing
+            if pressing {
+                withAnimation(.linear(duration: Self.holdSeconds)) { holdProgress = 1 }
+                buildUp = HoldHaptics.buildUp(over: Self.holdSeconds)
+            } else {
+                buildUp?.cancel()
+                buildUp = nil
+                withAnimation(.easeOut(duration: 0.2)) { holdProgress = 0 }
+            }
+        }
+        .modifier(QuickMenu(enabled: !holdable) { contextMenuItems })
         .sensoryFeedback(.success, trigger: voteTick)
         .sheet(item: $sheet) { sheetView($0).macSheet(width: 520, height: 620) }
         .confirmationDialog("Pause this habit?", isPresented: $confirmPause, titleVisibility: .visible) {
@@ -209,9 +258,6 @@ struct HabitRowView: View {
     }
 
     // MARK: Headline
-
-    /// Health already shows today's line met; it's yours to tick.
-    private var healthHasIt: Bool { !done && !relapsedToday && HealthHints.shared.metToday.contains(h.uid) }
 
     /// The verb the card leads with, when the habit has one.
     private var action: String? { h.action?.trimmed.nonEmpty }
@@ -243,9 +289,7 @@ struct HabitRowView: View {
         if h.isAnchor { parts.append("Anchor") }
         parts.append(action ?? TodayState.shortName(h.title))
         parts.append(subtitle)
-        if action != nil { parts.append(TodayState.shortName(h.title)) }
         if !done, let when = whenInfo { parts.append(when.text) }
-        if healthHasIt { parts.append("Apple Health says done, tick it") }
         if danger { parts.append("Never miss twice") }
         if let wp, !done, wp.remaining > 0 {
             parts.append(wp.obligatedToday ? "\(wp.hits) of \(wp.quota) this week, due today" : "\(wp.hits) of \(wp.quota) this week")
@@ -396,15 +440,30 @@ struct HabitRowView: View {
                 .accessibilityLabel("Yes")
             }
         } else {
-            Button { complete(failSafe: false) } label: {
+            // Not a button any more: the whole card is held. The ring fills
+            // alongside the card so the thumb sees it too.
+            ZStack {
                 Circle()
                     .strokeBorder(danger ? Theme.red : Theme.faint.opacity(0.85), lineWidth: 2)
-                    .frame(width: 34, height: 34)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                Circle()
+                    .trim(from: 0, to: holdProgress)
+                    .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(1)
+                if landed {
+                    Circle()
+                        .fill(accent)
+                        .overlay {
+                            Image(systemName: "checkmark")
+                                .font(.ui(14, weight: .bold))
+                                .foregroundStyle(Theme.onStatus)
+                        }
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(breaking ? "Log a clean day" : "Cast your vote")
+            .frame(width: 34, height: 34)
+            .frame(width: 44, height: 44)
+            .accessibilityHidden(true)
         }
     }
 
@@ -511,11 +570,29 @@ struct HabitRowView: View {
         }
     }
 
-    private func complete(failSafe: Bool) {
+    /// The hold finished: thump, flash the fill, pop the ring into a check,
+    /// then let the card settle into Done.
+    private func land() {
+        buildUp?.cancel()
+        buildUp = nil
+        holding = false
+        HoldHaptics.thump()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.5)) { landed = true }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(reduceMotion ? 0.3 : 0.55))
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
+                complete(failSafe: false, haptic: false)
+            }
+            landed = false
+            holdProgress = 0
+        }
+    }
+
+    private func complete(failSafe: Bool, haptic: Bool = true) {
         guard !done else { return }
         var ready = false
         write { ready = try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", today: today, ctx: ctx).ready }
-        voteTick += 1
+        if haptic { voteTick += 1 }
         onVoteConfetti()
         if ready {
             toasts.show("This habit might be on autopilot — take the Automaticity Check.", icon: "sparkles")
@@ -639,5 +716,48 @@ struct HabitDetailSheet: View {
             }
         }
         .presentationDragIndicator(.visible)
+    }
+}
+
+/// The long-press quick menu, only where a long press isn't the vote.
+private struct QuickMenu<Items: View>: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder let items: () -> Items
+
+    func body(content: Content) -> some View {
+        if enabled { content.contextMenu { items() } } else { content }
+    }
+}
+
+/// The hold's feel under the thumb: soft taps that quicken and firm up as the
+/// fill crosses the card, then one solid thump when it lands.
+@MainActor
+enum HoldHaptics {
+    #if canImport(UIKit)
+    private static let tick = UIImpactFeedbackGenerator(style: .soft)
+    private static let landing = UIImpactFeedbackGenerator(style: .heavy)
+    #endif
+
+    static func buildUp(over seconds: Double) -> Task<Void, Never> {
+        Task { @MainActor in
+            #if canImport(UIKit)
+            tick.prepare()
+            landing.prepare()
+            let start = Date()
+            while !Task.isCancelled {
+                let p = Date().timeIntervalSince(start) / seconds
+                if p >= 0.95 { break }
+                tick.impactOccurred(intensity: 0.35 + 0.6 * p)
+                // ~0.25s apart at the start, ~0.06s near the end.
+                try? await Task.sleep(for: .seconds(0.05 + 0.2 * (1 - p)))
+            }
+            #endif
+        }
+    }
+
+    static func thump() {
+        #if canImport(UIKit)
+        landing.impactOccurred(intensity: 1)
+        #endif
     }
 }

@@ -166,15 +166,32 @@ struct ArchitectView: View {
 
             if !activeGoals.isEmpty {
                 Divider()
-                HStack {
+                // A Menu, not a menu-style Picker: the Picker's label can't be
+                // held to one line, so a long goal title spilled out of the card.
+                HStack(spacing: 12) {
                     Text("Goal").font(.ui(13.5, weight: .medium)).foregroundStyle(Theme.ink2)
-                    Spacer()
-                    Picker("Goal", selection: Binding(get: { d.goal?.uid ?? "" }, set: { uid in d.goal = goals.first { $0.uid == uid } })) {
-                        Text("None").tag("")
-                        ForEach(activeGoals) { Text($0.title).tag($0.uid) }
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Menu {
+                        Picker("Goal", selection: Binding(get: { d.goal?.uid ?? "" }, set: { uid in d.goal = goals.first { $0.uid == uid } })) {
+                            Text("None").tag("")
+                            ForEach(activeGoals) { Text($0.title).tag($0.uid) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(d.goal?.title ?? "None")
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Image(systemName: "chevron.up.chevron.down").font(.ui(11, weight: .semibold))
+                        }
+                        .font(.ui(14))
+                        .foregroundStyle(Theme.ink)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .pickerStyle(.menu)
-                    .tint(Theme.ink)
+                    .accessibilityLabel("Goal")
+                    .accessibilityValue(d.goal?.title ?? "None")
                 }
             }
         }

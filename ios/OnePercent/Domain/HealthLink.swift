@@ -1,4 +1,3 @@
-import Observation
 import Foundation
 
 // Habits Apple Health can tick for you — "Meditate" linked to mindful minutes,
@@ -149,22 +148,4 @@ nonisolated enum HealthTick {
         }
         .sorted()
     }
-
-    /// Health already shows today's line met, but it's left for you to tick.
-    static func metToday(
-        readings: [String: Double], threshold: Double, today: String,
-        logged: Set<String>, schedule: Schedule, bounds: ScheduleBounds
-    ) -> Bool {
-        guard let v = readings[today], v >= threshold, !logged.contains(today), bounds.eligible(today) else { return false }
-        if case .days(let days) = schedule, !days.contains(LocalDate.weekday(today)) { return false }
-        return true
-    }
-}
-
-/// Which habits Health says are already done today — so Today can nudge you to
-/// tick them yourself. Refreshed each time HealthHabits runs.
-@MainActor @Observable
-final class HealthHints {
-    static let shared = HealthHints()
-    var metToday: Set<String> = []
 }
