@@ -38,6 +38,7 @@ enum Importer {
         profile.lifePurpose = export.user.lifePurpose
         profile.assessment = export.user.assessment
         profile.createdAt = export.user.createdAt
+        if let v = export.user.celebratedMilestones { profile.celebratedMilestones = v }
         if let v = export.user.remindersEnabled { profile.remindersEnabled = v }
         if let v = export.user.habitRemindersEnabled { profile.habitRemindersEnabled = v }
         if let v = export.user.digestEnabled { profile.digestEnabled = v }
@@ -220,6 +221,26 @@ enum Importer {
                 x.uid = r.id
                 x.archivedAt = r.archivedAt
                 x.createdAt = r.createdAt
+                ctx.insert(x)
+            }
+            for r in ws.sprints ?? [] {
+                let x = Sprint(
+                    title: r.title,
+                    kind: r.kind,
+                    habitUid: r.habitUid,
+                    startDate: r.startDate,
+                    durationDays: r.durationDays,
+                    targetDays: r.targetDays,
+                    reward: r.reward
+                )
+                x.uid = r.id
+                x.loggedDates = r.loggedDates
+                x.dailyNotes = r.dailyNotes
+                x.closingNote = r.closingNote
+                x.status = r.status
+                x.completedAt = r.completedAt
+                x.createdAt = r.createdAt
+                x.updatedAt = r.updatedAt
                 ctx.insert(x)
             }
 

@@ -24,6 +24,8 @@ import SwiftData
     var personalContext: String?
     /// Free-text statement of life purpose, shown at the top of the Compass.
     var lifePurpose: String?
+    /// JSON array of milestone IDs already celebrated with a banner/sheet.
+    var celebratedMilestones: String = "[]"
     /// JSON — the Compass self-assessment.
     var assessment: String?
     /// JSON — an in-progress Compass draft.
@@ -361,6 +363,7 @@ enum AppSchema {
         HabitLog.self, HabitMetricLink.self, CheckIn.self, CompassSnapshot.self,
         CoachConversation.self, CoachMessage.self, BodyDay.self, BodyActivity.self,
         BookChunk.self, LifeDomain.self, DomainRating.self, LifeValue.self,
+        Sprint.self,
     ]
 }
 
@@ -410,5 +413,56 @@ enum AppSchema {
     init(text: String, sortOrder: Int) {
         self.text = text
         self.sortOrder = sortOrder
+    }
+}
+
+// MARK: Short-Term Sprints (opt-in 7/14/21-day challenges with daily journal logging)
+
+/// A finite personal focus challenge — max 1 active at a time. Tracks either a
+/// single habit, all due habits, or a standalone custom challenge with its own
+/// daily check-offs and journal logbook.
+@Model final class Sprint {
+    var uid: String = UUID().uuidString
+    var title: String = ""
+    /// "habit" | "all_habits" | "custom"
+    var kind: String = "custom"
+    /// Linked Habit.uid when kind == "habit".
+    var habitUid: String?
+    /// Inclusive local start date ("YYYY-MM-DD").
+    var startDate: String = ""
+    /// Total calendar length in days (e.g. 7, 14, 21).
+    var durationDays: Int = 14
+    /// Forgiving target (e.g. 12 of 14 days).
+    var targetDays: Int = 12
+    /// Optional real-world finish-line reward.
+    var reward: String?
+    /// JSON array of local "YYYY-MM-DD" dates checked off manually (custom sprints).
+    var loggedDates: String = "[]"
+    /// JSON object mapping "YYYY-MM-DD" -> daily journal entry text.
+    var dailyNotes: String = "{}"
+    /// Closing reflection written when finishing the sprint.
+    var closingNote: String?
+    /// "active" | "completed" | "ended"
+    var status: String = "active"
+    var completedAt: Date?
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
+
+    init(
+        title: String,
+        kind: String,
+        habitUid: String? = nil,
+        startDate: String,
+        durationDays: Int,
+        targetDays: Int,
+        reward: String? = nil
+    ) {
+        self.title = title
+        self.kind = kind
+        self.habitUid = habitUid
+        self.startDate = startDate
+        self.durationDays = durationDays
+        self.targetDays = targetDays
+        self.reward = reward
     }
 }

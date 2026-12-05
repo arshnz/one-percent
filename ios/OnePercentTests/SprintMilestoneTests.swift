@@ -1,0 +1,163 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import One_Percent
+
+@MainActor struct SprintMilestoneTests {
+    private let container: ModelContainer
+    private var ctx: ModelContext { container.mainContext }
+    private let tz = "Pacific/Auckland"
+
+    init() throws {
+        container = try ModelContainer(
+            for: Schema(AppSchema.models),
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        )
+    }
+
+    private func makeHabit(_ title: String, action: String? = nil, created: Date) -> Habit {
+        let h = Habit(title: title, failSafeAction: "One step")
+        h.action = action
+        h.createdAt = created
+        h.scheduleDays = JSONText.encode(Schedule.allDays)
+        ctx.insert(h)
+        return h
+    }
+
+    @Test func customSprintLifecycleLoggingAndJournal() throws {
+        let start = "2026-12-01"
+        let today = "2026-12-04"
+        let s = try Sprints.create(
+            title: "7-day No Sugar",
+            kind: .custom,
+            habitUid: nil,
+            durationDays: 7,
+            targetDays: 6,
+            reward: "Fancy coffee",
+            today: start,
+            ctx: ctx
+        )
+
+        // Second concurrent active sprint is blocked.
+        #expect(throws: Sprints.SprintError.alreadyActive) {
+            try Sprints.create(title: "Another", kind: .custom, habitUid: nil, durationDays: 7, targetDays: 6, reward: nil, today: start, ctx: ctx)
+        }
+
+        // Toggle logs and write daily journal entries.
+        #expect(try Sprints.toggleLog(s, date: "2026-12-01", ctx: ctx) == true)
+        #expect(try Sprints.toggleLog(s, date: "2026-12-02", ctx: ctx) == true)
+        #expect(try Sprints.toggleLog(s, date: "2026-12-02", ctx: ctx) == false)
+        #expect(try Sprints.toggleLog(s, date: "2026-12-04", ctx: ctx) == true)
+        try Sprints.setNote(s, date: "2026-12-01", text: "Easy start after lunch.", ctx: ctx)
+        try Sprints.setNote(s, date: "2026-12-04", text: "Cravings at 3pm, took a walk instead.", ctx: ctx)
+
+        let p = Sprints.progress(for: s, habits: [], today: today, tz: tz)
+        #expect(p.completedCount == 2)
+        #expect(p.daysRemaining == 4) // Dec 4, 5, 6, 7
+        #expect(p.todayDay?.done == true)
+        #expect(p.entriesWithNotes.count == 2)
+        #expect(p.entriesWithNotes.first?.date == "2026-12-04")
+
+        // Clearing a note removes it from entriesWithNotes.
+        try Sprints.setNote(s, date: "2026-12-01", text: "   ", ctx: ctx)
+        let p2 = Sprints.progress(for: s, habits: [], today: today, tz: tz)
+        #expect(p2.entriesWithNotes.count == 1)
+
+        // Finish sprint allows starting a new one.
+        try Sprints.finish(s, completed: true, closingNote: "Felt clearer every afternoon.", ctx: ctx)
+        #expect(s.status == "completed")
+        #expect(s.closingNote == "Felt clearer every afternoon.")
+        _ = try Sprints.create(title: "Next Sprint", kind: .custom, habitUid: nil, durationDays: 7, targetDays: 5, reward: nil, today: today, ctx: ctx)
+    }
+
+    @Test func habitAndAllHabitsSprintsAutoTrackVotes() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: tz)!
+        let created = cal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 9))!
+
+        let h1 = makeHabit("a mindful person", action: "meditate", created: created)
+        let h2 = makeHabit("a reader", action: "read", created: created)
+        let l1 = HabitLog(date: "2026-12-01", status: "target")
+        let l2 = HabitLog(date: "2026-12-01", status: "target")
+        let l3 = HabitLog(date: "2026-12-02", status: "failsafe")
+        ctx.insert(l1); l1.habit = h1
+        ctx.insert(l2); l2.habit = h2
+        ctx.insert(l3); l3.habit = h1
+        try ctx.save()
+
+        let single = try Sprints.create(title: "7-day Meditate", kind: .habit, habitUid: h1.uid, durationDays: 7, targetDays: 6, reward: nil, today: "2026-12-01", ctx: ctx)
+        let sp1 = Sprints.progress(for: single, habits: [h1, h2], today: "2026-12-02", tz: tz)
+        #expect(sp1.completedCount == 2) // Dec 1 target + Dec 2 failsafe
+
+        try Sprints.finish(single, completed: false, closingNote: nil, ctx: ctx)
+
+        let all = try Sprints.create(title: "7-day Clean Sweep", kind: .allHabits, habitUid: nil, durationDays: 7, targetDays: 6, reward: nil, today: "2026-12-01", ctx: ctx)
+        let spAll = Sprints.progress(for: all, habits: [h1, h2], today: "2026-12-02", tz: tz)
+        #expect(spAll.completedCount == 1) // Only Dec 1 had BOTH habits done
+    }
+
+    @Test func milestonesSeedSilentlyThenCelebrateNewlyCrossedAndBackupRoundTrips() throws {
+        let profile = Profile()
+        profile.timezone = tz
+        ctx.insert(profile)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: tz)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 10))!
+        let created = now.addingTimeInterval(-86_400 * 30)
+        let h = makeHabit("a mindful person", action: "meditate", created: created)
+        let today = LocalDate.of(now, tz: tz)
+
+        // Seed 10 existing votes -> crosses the 10-vote milestone.
+        for i in 1...10 {
+            let l = HabitLog(date: LocalDate.shift(today, by: -i), status: "target")
+            ctx.insert(l)
+            l.habit = h
+        }
+        try ctx.save()
+
+        let data1 = Momentum.compute(habits: [h], checkIns: [], now: now, tz: tz, includeUnloggedToday: false)
+        let res1 = Milestones.compute(habits: [h], data: data1)
+        #expect(res1.earned.contains { $0.id == "habit:\(h.uid):votes:10" })
+        #expect(res1.nextUp.contains { $0.milestone.id == "habit:\(h.uid):votes:25" })
+
+        // First call seeds silently without flooding the user.
+        let initialFresh = Milestones.checkNewlyEarned(profile: profile, earned: res1.earned, ctx: ctx)
+        #expect(initialFresh.isEmpty)
+
+        // Cast 15 more votes -> crosses 25-vote milestone -> celebrated once!
+        for i in 11...25 {
+            let l = HabitLog(date: LocalDate.shift(today, by: -i), status: "target")
+            ctx.insert(l)
+            l.habit = h
+        }
+        try ctx.save()
+
+        let data2 = Momentum.compute(habits: [h], checkIns: [], now: now, tz: tz, includeUnloggedToday: false)
+        let res2 = Milestones.compute(habits: [h], data: data2)
+        let newlyEarned = Milestones.checkNewlyEarned(profile: profile, earned: res2.earned, ctx: ctx)
+        #expect(newlyEarned.contains { $0.id == "habit:\(h.uid):votes:25" })
+
+        // Checking again does not re-celebrate.
+        #expect(Milestones.checkNewlyEarned(profile: profile, earned: res2.earned, ctx: ctx).isEmpty)
+
+        // Also create a sprint with a journal note and verify full backup round-trip.
+        let s = try Sprints.create(title: "14-day Focus", kind: .custom, habitUid: nil, durationDays: 14, targetDays: 12, reward: "Dinner", today: today, ctx: ctx)
+        _ = try Sprints.toggleLog(s, date: today, ctx: ctx)
+        try Sprints.setNote(s, date: today, text: "Great start!", ctx: ctx)
+
+        let exported = try Exporter.run(ctx)
+        let container2 = try ModelContainer(
+            for: Schema(AppSchema.models),
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        )
+        _ = try Importer.run(exported, into: container2.mainContext)
+        let restoredSprints = try container2.mainContext.fetch(FetchDescriptor<Sprint>())
+        let restoredProfiles = try container2.mainContext.fetch(FetchDescriptor<Profile>())
+        #expect(restoredSprints.count == 1)
+        #expect(restoredSprints[0].title == "14-day Focus")
+        #expect(Sprints.notesMap(for: restoredSprints[0])[today] == "Great start!")
+        let celebrated = JSONText.strings(restoredProfiles.first?.celebratedMilestones)
+        #expect(celebrated.contains("habit:\(h.uid):votes:25"))
+    }
+}

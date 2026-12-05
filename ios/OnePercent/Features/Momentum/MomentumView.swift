@@ -16,21 +16,25 @@ struct MomentumView: View {
 
     private enum Section { case habits, body }
     private enum DeepDive: String, Identifiable {
-        case curve, insights, checkIns
+        case curve, insights, checkIns, sprints, milestones
         var id: String { rawValue }
     }
 
+    @Environment(\.modelContext) private var ctx
+    @Environment(Toasts.self) private var toasts
     @Query(sort: \Habit.createdAt) private var habits: [Habit]
     @Query private var logs: [HabitLog]
     @Query(sort: \CheckIn.weekOf, order: .reverse) private var checkIns: [CheckIn]
     @Query private var phases: [Phase]
     @Query private var profiles: [Profile]
+    @Query(sort: \Sprint.createdAt, order: .reverse) private var sprints: [Sprint]
     @Environment(\.scenePhase) private var scenePhase
     @State private var now = Date()
     @State private var data: MomentumData?
     @State private var section: Section = .habits
     @State private var deepDive: DeepDive?
     @State private var selectedHabitUid: HabitSelection?
+    @State private var openSprint: Sprint?
     #if os(macOS)
     @State private var rangeDays = 182
     #else
@@ -109,7 +113,12 @@ struct MomentumView: View {
         .background(Theme.bg)
         .onChange(of: scenePhase) { if scenePhase == .active { now = Date() } }
         .task(id: inputs) { data = Momentum.compute(habits: habits, checkIns: checkIns, now: now, tz: tz, includeUnloggedToday: false) }
-        .sheet(item: $deepDive) { sheet in deepDiveView(sheet).macSheet(width: 640, height: 700) }
+        .sheet(item: $deepDive) { sheet in deepDiveView(sheet).toasts().macSheet(width: 640, height: 700) }
+        .sheet(item: $openSprint) { s in
+            SprintDetailSheet(sprint: s, habits: habits, today: LocalDate.of(now, tz: tz), tz: tz)
+                .toasts()
+                .macSheet(width: 560, height: 680)
+        }
         .sheet(item: $selectedHabitUid) { sel in
             if let t = data?.trajectory.first(where: { $0.habit.uid == sel.uid }) {
                 HabitMomentumSheet(
@@ -126,13 +135,48 @@ struct MomentumView: View {
 
     @ViewBuilder private func content(_ data: MomentumData) -> some View {
         let hasMastered = habits.contains { $0.masteredAt != nil }
+        let today = LocalDate.of(now, tz: tz)
+        let activeSprint = sprints.first { $0.status == "active" }
+        let milestones = Milestones.compute(habits: habits, data: data)
+
         if data.habitCount == 0 {
             empty
+            if let active = activeSprint {
+                let p = Sprints.progress(for: active, habits: habits, today: today, tz: tz)
+                ActiveSprintBanner(
+                    progress: p,
+                    viewDate: today,
+                    isFuture: false,
+                    onOpen: { _ in openSprint = active },
+                    onToggleCustom: { date in
+                        do {
+                            let done = try Sprints.toggleLog(active, date: date, ctx: ctx)
+                            toasts.show(done ? "Sprint day logged" : "Sprint log cleared")
+                        } catch { toasts.error(error.localizedDescription) }
+                    }
+                )
+            }
             HallOfFameSection()
         } else {
             statStrip(data)
 
-            quickAccessRow
+            if let active = activeSprint {
+                let p = Sprints.progress(for: active, habits: habits, today: today, tz: tz)
+                ActiveSprintBanner(
+                    progress: p,
+                    viewDate: today,
+                    isFuture: false,
+                    onOpen: { _ in openSprint = active },
+                    onToggleCustom: { date in
+                        do {
+                            let done = try Sprints.toggleLog(active, date: date, ctx: ctx)
+                            toasts.show(done ? "Sprint day logged" : "Sprint log cleared")
+                        } catch { toasts.error(error.localizedDescription) }
+                    }
+                )
+            }
+
+            quickAccessRow(activeSprint: activeSprint, today: today, earnedMilestones: milestones.earned.count)
 
             if hasMastered {
                 HallOfFameSection()
@@ -183,9 +227,18 @@ struct MomentumView: View {
         ranges.first { $0.1 == days }?.0 ?? "\(days)d"
     }
 
-    @ViewBuilder private var quickAccessRow: some View {
+    @ViewBuilder private func quickAccessRow(activeSprint: Sprint?, today: String, earnedMilestones: Int) -> some View {
         let cachedInsights = JSONText.strings(profiles.first?.momentumInsights)
         let latestCheckIn = checkIns.first { $0.status != "skipped" } ?? checkIns.first
+        let pastSprints = sprints.filter { $0.status != "active" }.count
+        let sprintDetail: String = {
+            if let active = activeSprint {
+                let p = Sprints.progress(for: active, habits: habits, today: today, tz: tz)
+                return "\(p.completedCount)/\(p.targetDays) active"
+            }
+            return pastSprints > 0 ? "\(pastSprints) completed" : "Start 7–21d"
+        }()
+
         VStack(alignment: .leading, spacing: 10) {
             if let lead = cachedInsights.first {
                 Button { deepDive = .insights } label: {
@@ -216,25 +269,38 @@ struct MomentumView: View {
                 .buttonStyle(.plain)
             }
 
-            if cachedInsights.isEmpty || latestCheckIn != nil {
-                HStack(spacing: 10) {
-                    if cachedInsights.isEmpty {
-                        quickLinkChip(
-                            icon: "sparkles",
-                            title: "Insights",
-                            detail: "Read my data",
-                            tint: Theme.accent
-                        ) { deepDive = .insights }
-                    }
-                    if let latest = latestCheckIn {
-                        let badge = latest.status == "skipped" ? "Skipped" : latest.rating.map { "\($0)/10" } ?? DateText.shortMonthDay(latest.weekOf)
-                        quickLinkChip(
-                            icon: "calendar.badge.checkmark",
-                            title: "Check-ins",
-                            detail: "\(checkIns.count) · \(badge)",
-                            tint: Theme.green
-                        ) { deepDive = .checkIns }
-                    }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                quickLinkChip(
+                    icon: "flag.fill",
+                    title: "Sprints",
+                    detail: sprintDetail,
+                    tint: Theme.accent
+                ) { deepDive = .sprints }
+
+                quickLinkChip(
+                    icon: "star.fill",
+                    title: "Milestones",
+                    detail: earnedMilestones == 0 ? "Next up" : "\(earnedMilestones) earned",
+                    tint: Theme.gold
+                ) { deepDive = .milestones }
+
+                if cachedInsights.isEmpty {
+                    quickLinkChip(
+                        icon: "sparkles",
+                        title: "Insights",
+                        detail: "Read my data",
+                        tint: Theme.accent
+                    ) { deepDive = .insights }
+                }
+
+                if let latest = latestCheckIn {
+                    let badge = latest.status == "skipped" ? "Skipped" : latest.rating.map { "\($0)/10" } ?? DateText.shortMonthDay(latest.weekOf)
+                    quickLinkChip(
+                        icon: "calendar.badge.checkmark",
+                        title: "Check-ins",
+                        detail: "\(checkIns.count) · \(badge)",
+                        tint: Theme.green
+                    ) { deepDive = .checkIns }
                 }
             }
         }
@@ -309,6 +375,8 @@ struct MomentumView: View {
     private var moreMenu: some View {
         Menu {
             Button("Compound curve", systemImage: "chart.line.uptrend.xyaxis") { deepDive = .curve }
+            Button("Sprints", systemImage: "flag.fill") { deepDive = .sprints }
+            Button("Milestones", systemImage: "star.fill") { deepDive = .milestones }
             Button("What the data says", systemImage: "sparkles") { deepDive = .insights }
             if !checkIns.isEmpty {
                 Button("Check-in history", systemImage: "calendar.badge.checkmark") { deepDive = .checkIns }
@@ -331,33 +399,43 @@ struct MomentumView: View {
     }
 
     @ViewBuilder private func deepDiveView(_ kind: DeepDive) -> some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let data {
-                        switch kind {
-                        case .curve:
-                            CompoundCurveCard(data: data)
-                            detailStats(data)
-                            MeasuredSeriesView(data: data, extra: bodyView == nil ? measuredExtra : nil)
-                        case .insights:
-                            InsightsCardView(profile: profiles.first)
-                        case .checkIns:
-                            CheckInHistoryView(checkIns: Array(checkIns.prefix(20)))
+        switch kind {
+        case .sprints:
+            SprintsSheet(sprints: sprints, habits: habits, today: LocalDate.of(now, tz: tz), tz: tz)
+        case .milestones:
+            let m = data.map { Milestones.compute(habits: habits, data: $0) } ?? (earned: [], nextUp: [])
+            MilestonesSheet(earned: m.earned, nextUp: m.nextUp, habits: habits)
+        case .curve, .insights, .checkIns:
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if let data {
+                            switch kind {
+                            case .curve:
+                                CompoundCurveCard(data: data)
+                                detailStats(data)
+                                MeasuredSeriesView(data: data, extra: bodyView == nil ? measuredExtra : nil)
+                            case .insights:
+                                InsightsCardView(profile: profiles.first)
+                            case .checkIns:
+                                CheckInHistoryView(checkIns: Array(checkIns.prefix(20)))
+                            case .sprints, .milestones:
+                                EmptyView()
+                            }
                         }
                     }
+                    .padding(16)
+                    .padding(.bottom, 24)
                 }
-                .padding(16)
-                .padding(.bottom, 24)
+                .background(Theme.bg)
+                .navigationTitle(kind == .curve ? "Compound curve" : kind == .insights ? "Insights" : "Check-in history")
+                .inlineTitle()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { deepDive = nil } }
+                }
             }
-            .background(Theme.bg)
-            .navigationTitle(kind == .curve ? "Compound curve" : kind == .insights ? "Insights" : "Check-in history")
-            .inlineTitle()
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { deepDive = nil } }
-            }
+            .presentationDragIndicator(.visible)
         }
-        .presentationDragIndicator(.visible)
     }
 
     private func detailStats(_ d: MomentumData) -> some View {

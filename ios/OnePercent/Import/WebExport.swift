@@ -19,6 +19,7 @@ struct WebExport: Decodable {
         let timezone: String
         let personalContext: String?
         let lifePurpose: String?
+        let celebratedMilestones: String?
         let assessment: String?
         let createdAt: Date
         /// iOS-only preferences; absent in older web exports.
@@ -44,6 +45,7 @@ struct WebExport: Decodable {
         let lifeDomains: [DomainRow]?
         let domainRatings: [RatingRow]?
         let lifeValues: [ValueRow]?
+        let sprints: [SprintRow]?
         let habits: [HabitRow]
     }
 
@@ -169,6 +171,15 @@ struct WebExport: Decodable {
         let sortOrder: Int
         let archivedAt: Date?
         let createdAt: Date
+    }
+
+    struct SprintRow: Decodable {
+        let id, title, kind, startDate, status: String
+        let habitUid, reward, closingNote: String?
+        let durationDays, targetDays: Int
+        let loggedDates, dailyNotes: String
+        let completedAt: Date?
+        let createdAt, updatedAt: Date
     }
 
     struct ChatRow: Decodable {

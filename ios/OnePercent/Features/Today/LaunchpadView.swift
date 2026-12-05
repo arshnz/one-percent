@@ -16,12 +16,16 @@ struct LaunchpadView: View {
     @Query private var phases: [Phase]
     @Query private var profiles: [Profile]
     @Query private var ratings: [DomainRating]
+    @Query(sort: \Sprint.createdAt, order: .reverse) private var sprints: [Sprint]
 
     @State private var now = Date()
     @State private var snoozeTick = 0
     @State private var confetti = 0
     @State private var selectedHabitUid: DetailSelection?
     @State private var pendingEdit: Habit?
+    @State private var showNewSprint = false
+    @State private var openSprintDetail: SprintSelection?
+    @State private var celebratedMilestones: [Milestone] = []
     @State private var showDone = true
     @State private var showRest = false
     @State private var showPaused = false
@@ -36,6 +40,12 @@ struct LaunchpadView: View {
         let dayOffset: Int
         let readOnly: Bool
         var id: String { "\(uid)-\(dayOffset)" }
+    }
+
+    private struct SprintSelection: Identifiable {
+        let sprint: Sprint
+        let date: String?
+        var id: String { "\(sprint.uid)-\(date ?? "")" }
     }
 
     /// The workbook's cap on concurrent habits.
@@ -80,11 +90,30 @@ struct LaunchpadView: View {
             return !taper && !yesNo && item.todayLog?.status != "miss"
         }
 
+        let activeSprint = sprints.first { $0.status == "active" }
+        let activeSprintProgress = activeSprint.map { Sprints.progress(for: $0, habits: habits, today: todayPayload.date, tz: tz) }
+
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    header(payload, isFuture: isFuture, canAdd: canAdd, onAdd: onAddHabit)
+                    header(payload, isFuture: isFuture, canAdd: canAdd, activeSprint: activeSprint, viewDate: viewDate, onAdd: onAddHabit)
                     dayStrip(today: todayPayload.date)
+
+                    if let sp = activeSprintProgress {
+                        ActiveSprintBanner(
+                            progress: sp,
+                            viewDate: viewDate,
+                            isFuture: isFuture,
+                            onOpen: { date in openSprintDetail = SprintSelection(sprint: sp.sprint, date: date) },
+                            onToggleCustom: { date in
+                                do {
+                                    let done = try Sprints.toggleLog(sp.sprint, date: date, ctx: ctx)
+                                    if done { confetti += 1 }
+                                    toasts.show(done ? "Sprint day logged" : "Sprint log cleared")
+                                } catch { toasts.error(error.localizedDescription) }
+                            }
+                        )
+                    }
 
                     if isFuture && !live.isEmpty {
                         Text("A look ahead at what’s planned. You can log it when the day comes.")
@@ -197,6 +226,31 @@ struct LaunchpadView: View {
             .toasts()
             .macSheet(width: 560, height: 680)
         }
+        .sheet(isPresented: $showNewSprint) {
+            NewSprintSheet(habits: habits, today: todayPayload.date)
+                .toasts()
+                .macSheet(width: 520, height: 560)
+        }
+        .sheet(item: $openSprintDetail) { sel in
+            SprintDetailSheet(sprint: sel.sprint, habits: habits, today: todayPayload.date, tz: tz, initialDate: sel.date)
+                .toasts()
+                .macSheet(width: 560, height: 680)
+        }
+        .sheet(isPresented: Binding(get: { !celebratedMilestones.isEmpty }, set: { if !$0 { celebratedMilestones = [] } })) {
+            MilestoneCelebrationSheet(milestones: celebratedMilestones, habits: habits) {
+                celebratedMilestones = []
+            }
+        }
+        .task(id: logs.filter(\.isSuccess).count) {
+            guard !habits.isEmpty else { return }
+            let mData = Momentum.compute(habits: habits, checkIns: checkIns, now: now, tz: tz, includeUnloggedToday: false)
+            let (earned, _) = Milestones.compute(habits: habits, data: mData)
+            let fresh = Milestones.checkNewlyEarned(profile: profiles.first, earned: earned, ctx: ctx)
+            if !fresh.isEmpty {
+                confetti += 1
+                celebratedMilestones = fresh
+            }
+        }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 _ = WidgetBridge.flushPending(ctx: ctx, tz: tz)
@@ -307,7 +361,7 @@ struct LaunchpadView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func header(_ p: TodayPayload, isFuture: Bool, canAdd: Bool, onAdd: @escaping () -> Void) -> some View {
+    private func header(_ p: TodayPayload, isFuture: Bool, canAdd: Bool, activeSprint: Sprint?, viewDate: String, onAdd: @escaping () -> Void) -> some View {
         let left = TodayState.remaining(p)
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
@@ -341,20 +395,37 @@ struct LaunchpadView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Habit Coach and Theory")
-                if canAdd {
-                    Button(action: onAdd) {
-                        Image(systemName: "plus")
-                            .font(.ui(16, weight: .semibold))
-                            .foregroundStyle(Theme.ink)
-                            .frame(width: 38, height: 38)
-                            .background(Theme.card, in: Circle())
-                            .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                Menu {
+                    Button {
+                        onAdd()
+                    } label: {
+                        Label(canAdd ? "New habit" : "New habit (6/6 active)", systemImage: "plus.circle")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Add a habit")
+                    .disabled(!canAdd)
+                    if let active = activeSprint {
+                        Button {
+                            openSprintDetail = SprintSelection(sprint: active, date: viewDate)
+                        } label: {
+                            Label("Sprint journal", systemImage: "flag.fill")
+                        }
+                    } else {
+                        Button {
+                            showNewSprint = true
+                        } label: {
+                            Label("Start a sprint", systemImage: "flag")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.ui(16, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 38, height: 38)
+                        .background(Theme.card, in: Circle())
+                        .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Add habit or start a sprint")
                 Button { router.showSettings = true } label: {
                     Image(systemName: "gearshape")
                         .font(.ui(16))

@@ -77,6 +77,12 @@ enum Exporter {
         let lifeValues = try ctx.fetch(FetchDescriptor<LifeValue>()).map { x -> [String: Any] in
             ["id": x.uid, "text": x.text, "sortOrder": x.sortOrder, "archivedAt": d(x.archivedAt), "createdAt": d(x.createdAt)]
         }
+        let sprints = try ctx.fetch(FetchDescriptor<Sprint>(sortBy: [SortDescriptor(\.createdAt)])).map { x -> [String: Any] in
+            ["id": x.uid, "title": x.title, "kind": x.kind, "habitUid": n(x.habitUid), "startDate": x.startDate,
+             "durationDays": x.durationDays, "targetDays": x.targetDays, "reward": n(x.reward),
+             "loggedDates": x.loggedDates, "dailyNotes": x.dailyNotes, "closingNote": n(x.closingNote),
+             "status": x.status, "completedAt": d(x.completedAt), "createdAt": d(x.createdAt), "updatedAt": d(x.updatedAt)]
+        }
         let chats = try ctx.fetch(FetchDescriptor<CoachConversation>(sortBy: [SortDescriptor(\.createdAt)])).map { c -> [String: Any] in
             ["id": c.uid, "title": c.title, "createdAt": d(c.createdAt), "lastMessageAt": d(c.lastMessageAt),
              "messages": c.sortedMessages.map { ["id": $0.uid, "role": $0.role, "text": $0.text, "createdAt": d($0.createdAt)] as [String: Any] }]
@@ -102,7 +108,7 @@ enum Exporter {
             "version": 1,
             "exportedAt": iso.string(from: Date()),
             "user": ["name": n(profile.name), "timezone": profile.timezone, "personalContext": n(profile.personalContext),
-                     "lifePurpose": n(profile.lifePurpose),
+                     "lifePurpose": n(profile.lifePurpose), "celebratedMilestones": profile.celebratedMilestones,
                      "assessment": n(profile.assessment), "createdAt": d(profile.createdAt),
                      "remindersEnabled": profile.remindersEnabled, "habitRemindersEnabled": profile.habitRemindersEnabled,
                      "digestEnabled": profile.digestEnabled, "digestTime": profile.digestTime,
@@ -112,7 +118,7 @@ enum Exporter {
                 "id": wsId, "compassDraft": json(profile.compassDraft), "momentumInsights": n(profile.momentumInsights),
                 "momentumInsightsAt": d(profile.momentumInsightsAt), "goals": goals, "checkIns": checkIns,
                 "compassSnapshots": snapshots, "coachChats": chats, "habits": habits,
-                "lifeDomains": lifeDomains, "domainRatings": domainRatings, "lifeValues": lifeValues,
+                "lifeDomains": lifeDomains, "domainRatings": domainRatings, "lifeValues": lifeValues, "sprints": sprints,
             ]],
             "wearableDays": days,
             "wearableActivities": activities,
