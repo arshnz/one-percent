@@ -43,6 +43,16 @@ struct HabitCardView: View {
     private static let holdSeconds = 1.3
 
     private var h: Habit { item.habit }
+    /// Habits designed with the sentence flow have an action; older ones
+    /// keep their name-led header.
+    private var hasSentence: Bool { h.action?.trimmed.nonEmpty != nil }
+
+    /// "21:30" → "9:30 PM", matching the Today row.
+    private static func clock(_ raw: String) -> String {
+        guard let m = LocalDate.parseHHMM(raw),
+              let d = Calendar.current.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: Date()) else { return raw }
+        return d.formatted(date: .omitted, time: .shortened)
+    }
     private var breaking: Bool { h.kind == "break" }
     private var taper: Bool { breaking && h.breakMode == "taper" }
     private var yesNo: Bool { !taper && h.checkStyle == "yesno" }
@@ -160,7 +170,7 @@ struct HabitCardView: View {
             HStack(alignment: .top) {
                 HStack(spacing: 5) {
                     if breaking { Image(systemName: "shield").font(.ui(11, weight: .semibold)) }
-                    Text(caps(breaking ? "Leaving behind" : "I am becoming")).font(.eyebrow).capsTracking(1.6)
+                    Text(caps(breaking ? "Leaving behind" : hasSentence ? "Your habit" : "I am becoming")).font(.eyebrow).capsTracking(1.6)
                 }
                 .foregroundStyle(breaking ? accent : Theme.faint)
                 if h.isAnchor { anchorBadge.padding(.leading, 8) }
@@ -187,7 +197,13 @@ struct HabitCardView: View {
             }
             .padding(.bottom, 12)
 
-            Text(h.title).font(.serif(21)).foregroundStyle(Theme.ink).lineLimit(3)
+            if hasSentence {
+                // The habit as it was designed: "I will …, … so that I can become …".
+                // Tapping any part opens the editor.
+                HabitSentence(d: HabitDraft(h), size: 21) { _ in onEdit?(h) }
+            } else {
+                Text(h.title).font(.serif(21)).foregroundStyle(Theme.ink).lineLimit(3)
+            }
             if let g = h.goal?.title {
                 Text("→ \(g)").font(.ui(12.5, weight: .medium)).foregroundStyle(Theme.gold).padding(.top, 4)
             }
@@ -201,7 +217,7 @@ struct HabitCardView: View {
             if let why = h.whyText?.trimmed.nonEmpty, !done {
                 quoteBar(why).padding(.top, 16)
             }
-            if let cue = cueLine { cueView(cue).padding(.top, 16) }
+            if let cue = cueLine, !hasSentence || breaking { cueView(cue).padding(.top, 16) }
         }
         .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 20)
     }
@@ -230,7 +246,7 @@ struct HabitCardView: View {
         var phrase: String?
         switch h.cueType {
         case "habit_stack": if let a = h.anchorRoutine?.nonEmpty { phrase = breaking ? "When I \(a)" : "After I \(a)" }
-        case "time": if let t = h.cueTime?.nonEmpty { phrase = breaking ? "Around \(t)" : "At \(t)" }
+        case "time": if let t = h.cueTime?.nonEmpty.map(Self.clock) { phrase = breaking ? "Around \(t)" : "At \(t)" }
         case "location": if let l = h.cueLocation?.nonEmpty { phrase = breaking ? "At \(l)" : "When I get to \(l)" }
         default: break
         }
@@ -401,8 +417,12 @@ struct HabitCardView: View {
     }
 
     private var holdPanel: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(failSafe ? (h.failSafeAction.trimmed.nonEmpty ?? (breaking ? "Ride out the urge" : "Any small version")) : target).font(.ui(16.5, weight: .semibold)).foregroundStyle(Theme.ink).padding(.bottom, 4)
+        let line = TodayState.voteLine(action: h.action, target: target)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(failSafe ? (h.failSafeAction.trimmed.nonEmpty ?? (breaking ? "Ride out the urge" : "Any small version")) : line.main).font(.ui(16.5, weight: .semibold)).foregroundStyle(Theme.ink).padding(.bottom, 4)
+            if !failSafe, let detail = line.detail {
+                Text(detail).font(.ui(14)).foregroundStyle(Theme.ink2).padding(.bottom, 4)
+            }
             if failSafe {
                 Text(breaking ? "Feeling the urge and holding is the vote. The 2-minute resist always counts." : "Showing up is the vote. The 2-minute version never scales away.")
                     .font(.ui(12.5)).foregroundStyle(Theme.accent).padding(.bottom, 16)

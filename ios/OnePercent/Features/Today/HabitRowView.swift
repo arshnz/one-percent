@@ -272,19 +272,13 @@ struct HabitRowView: View {
     /// done states keep their own line under it.
     private var detailInline: Bool { !done && !relapsedToday && !taper && !yesNo }
 
-    /// The target, unless it already starts with the action's verb ("Walk 15
-    /// mins" under "Walk") — then the target says it all.
-    private var targetRepeatsAction: Bool {
-        guard let a = action?.split(separator: " ").first?.lowercased() else { return false }
-        return target.lowercased().hasPrefix(a)
-    }
-
     private var headline: Text {
         let style = { (t: Text) in t.font(.serif(16.5)).foregroundStyle(done ? Theme.muted : Theme.ink).strikethrough(done, color: Theme.faint) }
-        guard let action else { return style(Text(TodayState.shortName(h.title))) }
-        if detailInline && targetRepeatsAction { return style(Text(target)) }
-        guard detailInline else { return style(Text(action)) }
-        return style(Text(action)) + Text("  ·  \(target)").font(.ui(13)).foregroundStyle(Theme.muted)
+        guard action != nil else { return style(Text(TodayState.shortName(h.title))) }
+        let line = TodayState.voteLine(action: action, target: target)
+        guard detailInline else { return style(Text(TodayState.voteLine(action: action, target: "").main)) }
+        guard let detail = line.detail else { return style(Text(line.main)) }
+        return style(Text(line.main)) + Text("  ·  \(detail)").font(.ui(13)).foregroundStyle(Theme.muted)
     }
 
     // MARK: Subtitle, Timing & Badges
@@ -718,7 +712,7 @@ struct HabitDetailSheet: View {
                     Color.clear.onAppear { dismiss() }
                 }
             }
-            .navigationTitle(item.map { TodayState.shortName($0.habit.title) } ?? "Habit")
+            .navigationTitle(item.map { $0.habit.action?.trimmed.nonEmpty.map { TodayState.voteLine(action: $0, target: "").main } ?? TodayState.shortName($0.habit.title) } ?? "Habit")
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

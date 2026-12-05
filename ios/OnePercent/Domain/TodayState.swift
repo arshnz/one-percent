@@ -144,6 +144,18 @@ enum TodayState {
     /// Identity statements all open the same way ("I am someone who…"), which
     /// crowds compact rows and sidebars with repeated words. Drop the opening
     /// so what's left is what makes each habit distinct.
+    /// What a card leads with: the action, with today's amount beside it.
+    /// The amount replaces the action only when it already repeats it in full
+    /// ("Go for a walk" + "Go for a walk 10 mins"), or is the same thing.
+    static func voteLine(action: String?, target: String) -> (main: String, detail: String?) {
+        let t = target.trimmed
+        guard let a = action?.trimmed.nonEmpty else { return (t.nonEmpty ?? "Do the thing", nil) }
+        let main = a.prefix(1).uppercased() + a.dropFirst()
+        if t.isEmpty || t.caseInsensitiveCompare(a) == .orderedSame { return (main, nil) }
+        if t.lowercased().hasPrefix(a.lowercased()) { return (t, nil) }
+        return (main, t)
+    }
+
     static func shortName(_ title: String) -> String {
         let openings = ["i am someone who ", "i am someone that ", "i am going to be ", "i am becoming ",
                         "i am a person who ", "i'm someone who ", "i’m someone who ",
