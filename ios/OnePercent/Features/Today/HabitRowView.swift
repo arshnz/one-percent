@@ -605,7 +605,7 @@ struct HabitRowView: View {
             )
         case .nextPhase:
             NextPhaseSheet(
-                habitTitle: h.title, nextPhaseNumber: (item.phase?.phaseNumber ?? 1) + 1,
+                habitTitle: h.title, action: h.action, nextPhaseNumber: (item.phase?.phaseNumber ?? 1) + 1,
                 onSave: { target, done, count in
                     write { try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, ctx: ctx) }
                     toasts.show("Next phase set — onward.")

@@ -137,10 +137,6 @@ struct LaunchpadView: View {
                     if !paused.isEmpty {
                         pausedSection(paused)
                     }
-
-                    if !live.isEmpty && !allVotesCast {
-                        quoteFooter
-                    }
                 }
                 .padding(.horizontal, 6)
                 .padding(.bottom, 32)
@@ -334,28 +330,11 @@ struct LaunchpadView: View {
             Text(title)
                 .font(.serif(19))
                 .foregroundStyle(Theme.ink)
-            Text("“\(Quotes.ofTheDay(now))”")
-                .font(.serif(14, italic: true))
-                .foregroundStyle(Theme.ink2)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 8)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 20)
         .padding(.horizontal, 16)
         .card()
-    }
-
-    private var quoteFooter: some View {
-        HStack(spacing: 12) {
-            Theme.accent.opacity(0.35).frame(width: 2)
-            Text("“\(Quotes.ofTheDay(now))”")
-                .font(.serif(13.5, italic: true))
-                .foregroundStyle(Theme.muted)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, 14)
-        .padding(.horizontal, 4)
     }
 
     private func emptyState(_ onAdd: @escaping () -> Void) -> some View {

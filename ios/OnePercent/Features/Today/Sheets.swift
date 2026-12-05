@@ -333,26 +333,32 @@ struct AutomaticityCheckSheet: View {
 
 struct NextPhaseSheet: View {
     let habitTitle: String
+    /// The habit's action, so the new amount reads into it: "I will meditate for 10 minutes".
+    var action: String? = nil
     let nextPhaseNumber: Int
     let onSave: (String, String?, Int) -> Void
     let onClose: () -> Void
 
     @State private var target = ""
-    @State private var done = ""
     @State private var count = 14
+
+    private var lead: String { action?.trimmed.nonEmpty.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? habitTitle }
+    private var preview: String? {
+        guard let phrase = TodayState.amountPhrase(target), let a = action?.trimmed.nonEmpty else { return nil }
+        return "I will \(a.prefix(1).lowercased() + a.dropFirst())\(phrase)"
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Text("**\(habitTitle)** is on autopilot. Raise the bar a little — the next target should stretch you without breaking the routine.")
+                    Text("**\(lead)** is on autopilot. Raise the bar a little — enough to stretch you without breaking the routine.")
                         .font(.ui(14)).foregroundStyle(Theme.ink2)
                 }
-                Section("New daily target") {
-                    TextField("Walk 25 mins on the treadmill", text: $target, axis: .vertical)
-                }
-                Section("Done when… (optional)") {
-                    TextField("I’m back inside after 25 minutes", text: $done, axis: .vertical)
+                Section {
+                    TextField("e.g. 10 minutes", text: $target)
+                } header: { Text("How much now?") } footer: {
+                    if let preview { Text(preview).font(.serif(14, italic: true)) }
                 }
                 Section("Reps before the next check") {
                     Stepper("\(count) reps", value: $count, in: 1...365)
@@ -363,7 +369,7 @@ struct NextPhaseSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Later", action: onClose) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { onSave(target.trimmed, done.trimmed.nonEmpty, count) }
+                    Button("Save") { onSave(target.trimmed, nil, count) }
                         .disabled(target.trimmed.isEmpty)
                 }
             }

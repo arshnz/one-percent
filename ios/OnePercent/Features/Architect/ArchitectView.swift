@@ -63,6 +63,8 @@ struct ArchitectView: View {
         if out.targetText.trimmed.isEmpty {
             out.targetText = out.action.trimmed.nonEmpty ?? TodayState.shortName(out.title)
         }
+        // A later step left blank is simply dropped.
+        out.extraPhases = out.extraPhases.filter { !$0.targetText.trimmed.isEmpty }
         return out
     }
     private var reps: String { breaking ? "clean days" : "reps" }
@@ -406,7 +408,6 @@ struct ArchitectView: View {
         var out = sentenceMissing
         if breaking && d.avoidTrigger.trimmed.isEmpty { out.append("the trigger to remove") }
         if d.scheduleType == "days" && d.days.isEmpty { out.append("at least one day") }
-        if !d.ongoing && d.extraPhases.contains(where: { $0.targetText.trimmed.isEmpty }) { out.append("a target for every later step") }
         return out
     }
 
@@ -503,11 +504,10 @@ struct ArchitectView: View {
     private var fineTuneCount: Int {
         var n = 0
         if !d.whyText.trimmed.isEmpty { n += 1 }
-        if !d.definitionOfDone.trimmed.isEmpty { n += 1 }
+        if breaking && !d.definitionOfDone.trimmed.isEmpty { n += 1 }
         if !d.temptationBundle.trimmed.isEmpty { n += 1 }
         if !d.celebration.trimmed.isEmpty { n += 1 }
         if breaking && !d.frictionDevice.trimmed.isEmpty { n += 1 }
-        if d.checkStyle == "yesno" { n += 1 }
         if !d.ongoing && !d.extraPhases.isEmpty { n += 1 }
         if !d.setbacks.isEmpty { n += 1 }
         if !d.healthMetric.isEmpty { n += 1 }
@@ -531,7 +531,7 @@ struct ArchitectView: View {
                                     .background(Theme.accentSoft, in: Capsule())
                             }
                         }
-                        Text("Optional — why, finish line, check-in style, later steps, setback plans\(breaking ? "" : ", Apple Health")")
+                        Text(breaking ? "Optional — why, what counts as clean, later milestones, setback plans" : "Optional — why, later steps, setback plans, Apple Health")
                             .font(.ui(12)).foregroundStyle(Theme.faint)
                             .multilineTextAlignment(.leading)
                     }
@@ -550,9 +550,11 @@ struct ArchitectView: View {
                     TextField(breaking ? "What life are you voting for by quitting?" : "Why does this matter?", text: $d.whyText, axis: .vertical)
                         .lineLimit(2...).inputBox()
                 }
-                if needsTarget {
-                    section(breaking ? "What counts as a clean day" : "Done when…") {
-                        TextField(breaking ? "No scrolling in bed after 10pm" : "Both shoes on and 15 mins logged", text: $d.definitionOfDone, axis: .vertical)
+                // Build habits: the sentence says what done is. Breaking still
+                // needs a clean day spelled out.
+                if needsTarget && breaking {
+                    section("What counts as a clean day") {
+                        TextField("No scrolling in bed after 10pm", text: $d.definitionOfDone, axis: .vertical)
                             .inputBox()
                     }
                 }
@@ -567,18 +569,6 @@ struct ArchitectView: View {
                 if breaking {
                     section("Friction — what makes it harder") {
                         TextField("phone charges in the kitchen overnight", text: $d.frictionDevice, axis: .vertical).inputBox()
-                    }
-                }
-                if !taper {
-                    section("How you’ll check in each day") {
-                        Picker("Check style", selection: $d.checkStyle) {
-                            Text("Tap to log").tag("hold")
-                            Text("Yes-or-no question").tag("yesno")
-                        }
-                        .pickerStyle(.segmented).labelsHidden()
-                        if d.checkStyle == "yesno" {
-                            TextField("Did I sleep 8 hours last night?", text: $d.checkQuestion).inputBox()
-                        }
                     }
                 }
                 if needsTarget && !d.ongoing { laterSteps }
@@ -608,14 +598,22 @@ struct ArchitectView: View {
                         .foregroundStyle(Theme.faint)
                         .accessibilityLabel("Remove step \(i + 2)")
                     }
-                    Field(breaking ? (taper ? "Daily cap" : "Milestone") : "How much") {
-                        TextField("Walk 25 mins", text: $step.targetText, axis: .vertical)
-                    }
-                    if taper {
-                        Stepper("Daily limit: \(step.dailyLimit)", value: $step.dailyLimit, in: 0...1000).font(.ui(14))
-                    }
-                    Field("Done when… (optional)") {
-                        TextField("Back inside after 25 mins", text: $step.definitionOfDone, axis: .vertical)
+                    if breaking {
+                        Field(taper ? "Daily cap" : "Milestone") {
+                            TextField(taper ? "≤1 a day" : "Stay scroll-free 30 days", text: $step.targetText, axis: .vertical)
+                        }
+                        if taper {
+                            Stepper("Daily limit: \(step.dailyLimit)", value: $step.dailyLimit, in: 0...1000).font(.ui(14))
+                        }
+                    } else {
+                        // The same amount the sentence asks for, so the step reads
+                        // straight into it: "I will meditate for 10 minutes".
+                        Field("How much") {
+                            TextField("e.g. 10 minutes", text: $step.targetText)
+                        }
+                        if let preview = stepPreview(step.targetText) {
+                            Text(preview).font(.serif(14, italic: true)).foregroundStyle(Theme.faint)
+                        }
                     }
                     Stepper("Check after \(step.targetCount) \(reps)", value: $step.targetCount, in: 1...365)
                         .font(.ui(13.5))
@@ -634,6 +632,12 @@ struct ArchitectView: View {
             Text("Each step goes live once the one before passes its Automaticity Check.")
                 .font(.ui(12)).foregroundStyle(Theme.faint)
         }
+    }
+
+    /// "I will meditate for 10 minutes" — how a later step will read.
+    private func stepPreview(_ amount: String) -> String? {
+        guard let phrase = TodayState.amountPhrase(amount), let a = d.action.trimmed.nonEmpty else { return nil }
+        return "I will \(a.prefix(1).lowercased() + a.dropFirst())\(phrase)"
     }
 
     private var setbackPlans: some View {
@@ -738,11 +742,13 @@ struct ArchitectView: View {
     private func save() {
         guard valid else { return }
         var out = finished(d)
+        // Saved later steps that were emptied out go too.
+        let emptied = d.extraPhases.filter { $0.targetText.trimmed.isEmpty }.compactMap(\.uid)
         // The reminder picker always shows a time; keep the one it shows.
         if out.reminderEnabled && out.reminderTime.trimmed.isEmpty && !(out.cueType == "time" && !out.cueTime.trimmed.isEmpty) {
             out.reminderTime = reminderShown
         }
-        var removed = removedPhaseUids
+        var removed = removedPhaseUids + emptied
         // A lifelong habit has no later steps — they'd never unlock.
         if out.ongoing {
             removed += out.extraPhases.compactMap(\.uid)

@@ -60,7 +60,9 @@ struct HabitCardView: View {
     private var relapsedToday: Bool { item.todayLog?.status == "miss" }
     private var votedFailSafe: Bool { item.todayLog?.status == "failsafe" }
     private var target: String { item.phase?.targetText ?? "Do the thing" }
-    private var finishLine: String? { item.phase?.definitionOfDone?.trimmed.nonEmpty }
+    /// Only breaking spells out a finish line ("Clean when …"); a build
+    /// habit's sentence already says what done is.
+    private var finishLine: String? { breaking ? item.phase?.definitionOfDone?.trimmed.nonEmpty : nil }
     private var reps: Int { item.completedReps }
     private var goal: Int { item.phase?.targetCount ?? 0 }
     private var checkDue: Bool { item.automaticity.eligible && item.automaticity.due }
@@ -564,7 +566,7 @@ struct HabitCardView: View {
             )
         case .nextPhase:
             NextPhaseSheet(
-                habitTitle: h.title, nextPhaseNumber: (item.phase?.phaseNumber ?? 1) + 1,
+                habitTitle: h.title, action: h.action, nextPhaseNumber: (item.phase?.phaseNumber ?? 1) + 1,
                 onSave: { target, done, count in
                     write { try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, ctx: ctx) }
                     toasts.show("Next phase set — onward.")
