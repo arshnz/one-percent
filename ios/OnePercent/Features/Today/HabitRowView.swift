@@ -272,9 +272,35 @@ struct HabitRowView: View {
     /// done states keep their own line under it.
     private var detailInline: Bool { !done && !relapsedToday && !taper && !yesNo }
 
+    /// Open cards read as the first half of the habit sentence:
+    /// "Meditate for 8 minutes, after I brush my teeth". The identity half
+    /// lives in the detail sheet.
+    private var sentenceHeadline: Bool { action != nil && detailInline }
+
+    /// The cue, phrased to follow the action in a sentence.
+    private var cuePhrase: String? {
+        switch h.cueType {
+        case "time": return h.cueTime?.trimmed.nonEmpty.map { (breaking ? "around " : "at ") + Self.formatClock($0) }
+        case "habit_stack": return h.anchorRoutine?.trimmed.nonEmpty.map { (breaking ? "when I " : "after I ") + $0 }
+        case "location": return h.cueLocation?.trimmed.nonEmpty.map { (breaking ? "at " : "when I get to ") + $0 }
+        default: return nil
+        }
+    }
+
     private var headline: Text {
         let style = { (t: Text) in t.font(.serif(16.5)).foregroundStyle(done ? Theme.muted : Theme.ink).strikethrough(done, color: Theme.faint) }
         guard action != nil else { return style(Text(TodayState.shortName(h.title))) }
+        if sentenceHeadline {
+            let line = TodayState.voteLine(action: action, target: target)
+            var t = Text(line.main).font(.serif(16.5)).fontWeight(.semibold).foregroundStyle(Theme.ink)
+            if let amount = TodayState.amountPhrase(line.detail) {
+                t = t + Text(amount).font(.serif(16.5)).foregroundStyle(Theme.ink)
+            }
+            if let cue = cuePhrase {
+                t = t + Text(", \(cue)").font(.serif(16.5)).foregroundStyle(Theme.ink2)
+            }
+            return t
+        }
         let line = TodayState.voteLine(action: action, target: target)
         guard detailInline else { return style(Text(TodayState.voteLine(action: action, target: "").main)) }
         guard let detail = line.detail else { return style(Text(line.main)) }
@@ -286,7 +312,12 @@ struct HabitRowView: View {
     private var rowAccessibilityLabel: String {
         var parts: [String] = []
         if h.isAnchor { parts.append("Anchor") }
-        parts.append(action ?? TodayState.shortName(h.title))
+        if sentenceHeadline {
+            let line = TodayState.voteLine(action: action, target: target)
+            parts.append(line.main + (TodayState.amountPhrase(line.detail) ?? "") + (cuePhrase.map { ", \($0)" } ?? ""))
+        } else {
+            parts.append(action ?? TodayState.shortName(h.title))
+        }
         parts.append(subtitle)
         if !done, let when = whenInfo { parts.append(when.text) }
         if danger { parts.append("Never miss twice") }
@@ -300,6 +331,12 @@ struct HabitRowView: View {
     /// reminder time appended or used as fallback).
     private var whenInfo: (icon: String, text: String)? {
         let reminder = h.reminderEnabled ? h.reminderTime?.trimmed.nonEmpty.map(Self.formatClock) : nil
+        // The sentence headline already says when; only a separate reminder adds anything.
+        if sentenceHeadline {
+            guard let raw = h.reminderEnabled ? h.reminderTime?.trimmed.nonEmpty : nil else { return nil }
+            if h.cueType == "time", raw == h.cueTime?.trimmed { return nil }
+            return ("bell", "Reminder \(Self.formatClock(raw))")
+        }
         switch h.cueType {
         case "time":
             if let t = h.cueTime?.trimmed.nonEmpty {

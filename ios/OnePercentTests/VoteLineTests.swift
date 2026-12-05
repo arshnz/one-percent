@@ -35,3 +35,25 @@ struct VoteLineTests {
         #expect(l.detail == nil)
     }
 }
+
+// How the amount joins the action on an open Today card.
+struct AmountPhraseTests {
+    @Test func durationsReadAsFor() {
+        #expect(TodayState.amountPhrase("8 minutes") == " for 8 minutes")
+        #expect(TodayState.amountPhrase("15 mins") == " for 15 mins")
+        #expect(TodayState.amountPhrase("1 hour") == " for 1 hour")
+    }
+
+    @Test func countsFollowTheVerb() {
+        #expect(TodayState.amountPhrase("10 pages") == " 10 pages")
+    }
+
+    @Test func freeTextHangsOffADot() {
+        #expect(TodayState.amountPhrase("Start at 9:30pm") == " · start at 9:30pm")
+    }
+
+    @Test func nothingWhenBlank() {
+        #expect(TodayState.amountPhrase(nil) == nil)
+        #expect(TodayState.amountPhrase("  ") == nil)
+    }
+}

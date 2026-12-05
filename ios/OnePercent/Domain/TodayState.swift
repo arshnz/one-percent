@@ -156,6 +156,18 @@ enum TodayState {
         return (main, t)
     }
 
+    /// How the amount joins the action in a sentence: "for 8 minutes" for a
+    /// duration, "10 pages" for a count, " · start at 9:30pm" for anything else.
+    static func amountPhrase(_ amount: String?) -> String? {
+        guard let a = amount?.trimmed.nonEmpty else { return nil }
+        let lower = a.lowercased()
+        if lower.range(of: #"^\d+(\.\d+)?\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\b"#, options: .regularExpression) != nil {
+            return " for \(lower)"
+        }
+        if lower.first?.isNumber == true { return " \(lower)" }
+        return " · " + a.prefix(1).lowercased() + a.dropFirst()
+    }
+
     static func shortName(_ title: String) -> String {
         let openings = ["i am someone who ", "i am someone that ", "i am going to be ", "i am becoming ",
                         "i am a person who ", "i'm someone who ", "i’m someone who ",
