@@ -115,6 +115,10 @@ struct HabitCardView: View {
                 }
             }
             .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 12)
+            Theme.line.frame(height: 1)
+                .padding(.horizontal, 24)
+            HabitMilestonesSection(habit: h, accent: accent)
+                .padding(.horizontal, 24).padding(.vertical, 14)
             cardFooter
                 .padding(.horizontal, 24).padding(.bottom, 20)
         }

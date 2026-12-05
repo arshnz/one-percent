@@ -17,7 +17,7 @@ struct MilestonesSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if !nextUp.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Eyebrow("Next up", color: Theme.ink2)
+                            Eyebrow("Next \(nextUp.count) coming up", color: Theme.ink2)
                                 .padding(.horizontal, 2)
                             ForEach(nextUp) { item in
                                 upcomingCard(item)
@@ -180,5 +180,105 @@ struct MilestoneCelebrationSheet: View {
         .background(Theme.bg)
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
+    }
+}
+
+/// Compact per-habit milestone view shown inside a habit's detail card (both Momentum and Today):
+/// earned vote badges + the next upcoming threshold with a progress bar.
+struct HabitMilestonesSection: View {
+    let habit: Habit
+    let accent: Color
+
+    var body: some View {
+        let status = Milestones.forHabit(habit)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Eyebrow("Milestones", color: Theme.ink2)
+                Spacer()
+                if !status.earned.isEmpty {
+                    Text("\(status.earned.count) gained")
+                        .font(.ui(11.5, weight: .medium))
+                        .foregroundStyle(Theme.faint)
+                }
+            }
+
+            if !status.earned.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(status.earned) { m in
+                        HStack(spacing: 5) {
+                            Image(systemName: m.icon)
+                                .font(.ui(10, weight: .semibold))
+                                .foregroundStyle(accent)
+                            Text("\(m.count)")
+                                .font(.ui(12, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                            Text("· \(DateText.shortMonthDay(m.date))")
+                                .font(.ui(11))
+                                .foregroundStyle(Theme.faint)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.11), in: Capsule())
+                        .overlay(Capsule().stroke(accent.opacity(0.3)))
+                    }
+                }
+            }
+
+            if let next = status.next {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: next.icon)
+                            .font(.ui(11, weight: .semibold))
+                            .foregroundStyle(accent)
+                        Text("Next: \(next.count) votes")
+                            .font(.ui(12.5, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        Text("· \(next.note)")
+                            .font(.ui(12))
+                            .foregroundStyle(Theme.faint)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("\(next.remaining) to go")
+                            .font(.ui(11.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.ink2)
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.rest)
+                            if next.progress > 0 {
+                                Capsule()
+                                    .fill(accent)
+                                    .frame(width: max(5, geo.size.width * next.progress))
+                            }
+                        }
+                    }
+                    .frame(height: 4.5)
+
+                    let later = Array(status.upcoming.dropFirst())
+                    if !later.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Later:")
+                                .font(.ui(11))
+                                .foregroundStyle(Theme.faint)
+                            ForEach(later) { step in
+                                Text("\(step.count)")
+                                    .font(.ui(11, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Theme.faint)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Theme.panel, in: Capsule())
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+            } else {
+                Text("Every vote milestone earned (\(status.totalVotes) votes).")
+                    .font(.ui(12))
+                    .foregroundStyle(Theme.green)
+            }
+        }
     }
 }

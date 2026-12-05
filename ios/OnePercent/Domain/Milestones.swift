@@ -31,6 +31,30 @@ struct UpcomingMilestone: Identifiable, Equatable {
     var id: String { milestone.id }
 }
 
+struct HabitMilestoneStatus {
+    struct Earned: Identifiable, Equatable {
+        let count: Int
+        let note: String
+        let icon: String
+        let date: String
+        var id: Int { count }
+    }
+
+    struct Next: Identifiable, Equatable {
+        let count: Int
+        let note: String
+        let icon: String
+        let remaining: Int
+        let progress: Double
+        var id: Int { count }
+    }
+
+    let totalVotes: Int
+    let earned: [Earned]
+    let upcoming: [Next]
+    var next: Next? { upcoming.first }
+}
+
 enum Milestones {
     static let seededSentinel = "__seeded__"
 
@@ -42,6 +66,29 @@ enum Milestones {
         (250, "Deeply wired", "crown"),
         (365, "A full year of votes", "trophy.fill"),
     ]
+
+    /// Per-habit milestone breakdown: every vote threshold gained so far (with date)
+    /// and all upcoming vote thresholds with progress.
+    static func forHabit(_ h: Habit) -> HabitMilestoneStatus {
+        let dates = Array(Set((h.logs ?? []).filter(\.isSuccess).map(\.date))).sorted()
+        let total = dates.count
+        var earned: [HabitMilestoneStatus.Earned] = []
+        var upcoming: [HabitMilestoneStatus.Next] = []
+        for level in voteLevels {
+            if total >= level.count {
+                earned.append(.init(count: level.count, note: level.note, icon: level.icon, date: dates[level.count - 1]))
+            } else {
+                upcoming.append(.init(
+                    count: level.count,
+                    note: level.note,
+                    icon: level.icon,
+                    remaining: level.count - total,
+                    progress: min(1, Double(total) / Double(level.count))
+                ))
+            }
+        }
+        return HabitMilestoneStatus(totalVotes: total, earned: earned, upcoming: upcoming)
+    }
 
     private static let compoundLevels: [(value: Double, label: String, note: String)] = [
         (1.5, "1.5× compound", "Compounding is visibly underway"),
@@ -61,17 +108,17 @@ enum Milestones {
         (50, "Fifty recoveries — proof of identity"),
     ]
 
-    static func compute(habits: [Habit], data: MomentumData) -> (earned: [Milestone], nextUp: [UpcomingMilestone]) {
+    static func compute(habits: [Habit], data: MomentumData, upcomingLimit: Int = 10) -> (earned: [Milestone], nextUp: [UpcomingMilestone]) {
         var earned: [Milestone] = []
-        var nextUp: [UpcomingMilestone] = []
+        var candidates: [(sortGap: Double, item: UpcomingMilestone)] = []
 
         // 1. Per-habit vote milestones (counts distinct dates with a successful vote).
-        var closestHabitUpcoming: (gap: Int, item: UpcomingMilestone)?
         for h in habits where h.archivedAt == nil || h.masteredAt != nil {
             let name = h.action?.trimmed.nonEmpty.map { $0.prefix(1).uppercased() + $0.dropFirst() }
                 ?? TodayState.shortName(h.title)
             let dates = Array(Set((h.logs ?? []).filter(\.isSuccess).map(\.date))).sorted()
             let total = dates.count
+            var addedForHabit = 0
             for level in voteLevels {
                 let m = Milestone(
                     id: "habit:\(h.uid):votes:\(level.count)",
@@ -84,27 +131,20 @@ enum Milestones {
                 )
                 if total >= level.count {
                     earned.append(m)
-                } else if h.archivedAt == nil && h.pausedAt == nil && total > 0 {
+                } else if h.archivedAt == nil && h.pausedAt == nil && addedForHabit < 2 {
                     let gap = level.count - total
                     let item = UpcomingMilestone(
                         milestone: m,
                         progress: Double(total) / Double(level.count),
                         remainingText: "\(gap) \(gap == 1 ? "vote" : "votes") to go"
                     )
-                    if closestHabitUpcoming == nil || gap < closestHabitUpcoming!.gap {
-                        closestHabitUpcoming = (gap, item)
-                    }
-                    break
-                } else {
-                    break
+                    candidates.append((Double(gap), item))
+                    addedForHabit += 1
                 }
             }
         }
-        if let best = closestHabitUpcoming {
-            nextUp.append(best.item)
-        }
 
-        // 2. Compound curve milestones.
+        // 2. Compound curve milestones (collect all upcoming levels so the top 10 stays full).
         let series = Compound.progressSeries(data.curveHabits).actual
         let currentMultiplier = series.last?.value ?? 1.0
         for level in compoundLevels {
@@ -121,7 +161,9 @@ enum Milestones {
             } else {
                 let diff = max(0.01, level.value - currentMultiplier)
                 let progress = min(1, max(0, (currentMultiplier - 1.0) / max(0.01, level.value - 1.0)))
-                nextUp.append(UpcomingMilestone(
+                // Estimate remaining active days using log(target/current)/log(1.01) for fair sorting alongside vote gaps.
+                let approxDays = max(1, log(level.value / max(1.0, currentMultiplier)) / log(1.01))
+                let item = UpcomingMilestone(
                     milestone: Milestone(
                         id: "compound:\(level.label)",
                         category: .compound,
@@ -133,8 +175,8 @@ enum Milestones {
                     ),
                     progress: progress,
                     remainingText: "\(String(format: "%.1f×", diff)) away"
-                ))
-                break
+                )
+                candidates.append((approxDays, item))
             }
         }
 
@@ -162,18 +204,27 @@ enum Milestones {
                 earned.append(m)
             } else {
                 let gap = level.count - totalRecoveries
-                nextUp.append(UpcomingMilestone(
+                let item = UpcomingMilestone(
                     milestone: m,
                     progress: Double(totalRecoveries) / Double(level.count),
                     remainingText: "\(gap) more \(gap == 1 ? "recovery" : "recoveries")"
-                ))
-                break
+                )
+                // Scale bounce-back gap slightly so 1–2 recoveries away appear near the top.
+                candidates.append((Double(gap) * 3.0, item))
             }
         }
 
-        // Newest achieved milestones first.
+        // Newest achieved milestones first; upcoming sorted closest-to-crossing first, capped at 10.
         earned.sort { ($0.achievedDate ?? "") > ($1.achievedDate ?? "") }
-        return (earned, nextUp)
+        let nextUp = candidates
+            .sorted { a, b in
+                if abs(a.item.progress - b.item.progress) > 0.15 { return a.item.progress > b.item.progress }
+                if a.sortGap != b.sortGap { return a.sortGap < b.sortGap }
+                return a.item.milestone.title < b.item.milestone.title
+            }
+            .prefix(upcomingLimit)
+            .map(\.item)
+        return (earned, Array(nextUp))
     }
 
     /// Returns any milestones newly crossed since the last check, marking them

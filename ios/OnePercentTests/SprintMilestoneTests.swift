@@ -138,6 +138,14 @@ import Testing
         let newlyEarned = Milestones.checkNewlyEarned(profile: profile, earned: res2.earned, ctx: ctx)
         #expect(newlyEarned.contains { $0.id == "habit:\(h.uid):votes:25" })
 
+        let perHabit = Milestones.forHabit(h)
+        #expect(perHabit.totalVotes == 25)
+        #expect(perHabit.earned.map(\.count) == [10, 25])
+        #expect(perHabit.next?.count == 50)
+        #expect(perHabit.next?.remaining == 25)
+        #expect(perHabit.upcoming.map(\.count) == [50, 100, 250, 365])
+        #expect(res2.nextUp.count == 10)
+
         // Checking again does not re-celebrate.
         #expect(Milestones.checkNewlyEarned(profile: profile, earned: res2.earned, ctx: ctx).isEmpty)
 

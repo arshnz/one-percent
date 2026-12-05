@@ -16,7 +16,7 @@ struct MomentumView: View {
 
     private enum Section { case habits, body }
     private enum DeepDive: String, Identifiable {
-        case curve, insights, checkIns, sprints, milestones
+        case curve, checkIns, sprints, milestones
         var id: String { rawValue }
     }
 
@@ -228,7 +228,6 @@ struct MomentumView: View {
     }
 
     @ViewBuilder private func quickAccessRow(activeSprint: Sprint?, today: String, earnedMilestones: Int) -> some View {
-        let cachedInsights = JSONText.strings(profiles.first?.momentumInsights)
         let latestCheckIn = checkIns.first { $0.status != "skipped" } ?? checkIns.first
         let pastSprints = sprints.filter { $0.status != "active" }.count
         let sprintDetail: String = {
@@ -239,69 +238,29 @@ struct MomentumView: View {
             return pastSprints > 0 ? "\(pastSprints) completed" : "Start 7–21d"
         }()
 
-        VStack(alignment: .leading, spacing: 10) {
-            if let lead = cachedInsights.first {
-                Button { deepDive = .insights } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "sparkles")
-                            .font(.ui(13, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Eyebrow("What the data says", color: Theme.faint)
-                            Text(lead)
-                                .font(.ui(13.5))
-                                .foregroundStyle(Theme.ink)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(2)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right")
-                            .font(.ui(11, weight: .semibold))
-                            .foregroundStyle(Theme.faint)
-                            .padding(.top, 4)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .card()
-                }
-                .buttonStyle(.plain)
-            }
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            quickLinkChip(
+                icon: "flag.fill",
+                title: "Sprints",
+                detail: sprintDetail,
+                tint: Theme.accent
+            ) { deepDive = .sprints }
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            quickLinkChip(
+                icon: "star.fill",
+                title: "Milestones",
+                detail: earnedMilestones == 0 ? "Next up" : "\(earnedMilestones) earned",
+                tint: Theme.gold
+            ) { deepDive = .milestones }
+
+            if let latest = latestCheckIn {
+                let badge = latest.status == "skipped" ? "Skipped" : latest.rating.map { "\($0)/10" } ?? DateText.shortMonthDay(latest.weekOf)
                 quickLinkChip(
-                    icon: "flag.fill",
-                    title: "Sprints",
-                    detail: sprintDetail,
-                    tint: Theme.accent
-                ) { deepDive = .sprints }
-
-                quickLinkChip(
-                    icon: "star.fill",
-                    title: "Milestones",
-                    detail: earnedMilestones == 0 ? "Next up" : "\(earnedMilestones) earned",
-                    tint: Theme.gold
-                ) { deepDive = .milestones }
-
-                if cachedInsights.isEmpty {
-                    quickLinkChip(
-                        icon: "sparkles",
-                        title: "Insights",
-                        detail: "Read my data",
-                        tint: Theme.accent
-                    ) { deepDive = .insights }
-                }
-
-                if let latest = latestCheckIn {
-                    let badge = latest.status == "skipped" ? "Skipped" : latest.rating.map { "\($0)/10" } ?? DateText.shortMonthDay(latest.weekOf)
-                    quickLinkChip(
-                        icon: "calendar.badge.checkmark",
-                        title: "Check-ins",
-                        detail: "\(checkIns.count) · \(badge)",
-                        tint: Theme.green
-                    ) { deepDive = .checkIns }
-                }
+                    icon: "calendar.badge.checkmark",
+                    title: "Check-ins",
+                    detail: "\(checkIns.count) · \(badge)",
+                    tint: Theme.green
+                ) { deepDive = .checkIns }
             }
         }
     }
@@ -377,7 +336,6 @@ struct MomentumView: View {
             Button("Compound curve", systemImage: "chart.line.uptrend.xyaxis") { deepDive = .curve }
             Button("Sprints", systemImage: "flag.fill") { deepDive = .sprints }
             Button("Milestones", systemImage: "star.fill") { deepDive = .milestones }
-            Button("What the data says", systemImage: "sparkles") { deepDive = .insights }
             if !checkIns.isEmpty {
                 Button("Check-in history", systemImage: "calendar.badge.checkmark") { deepDive = .checkIns }
             }
@@ -405,7 +363,7 @@ struct MomentumView: View {
         case .milestones:
             let m = data.map { Milestones.compute(habits: habits, data: $0) } ?? (earned: [], nextUp: [])
             MilestonesSheet(earned: m.earned, nextUp: m.nextUp, habits: habits)
-        case .curve, .insights, .checkIns:
+        case .curve, .checkIns:
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -415,8 +373,6 @@ struct MomentumView: View {
                                 CompoundCurveCard(data: data)
                                 detailStats(data)
                                 MeasuredSeriesView(data: data, extra: bodyView == nil ? measuredExtra : nil)
-                            case .insights:
-                                InsightsCardView(profile: profiles.first)
                             case .checkIns:
                                 CheckInHistoryView(checkIns: Array(checkIns.prefix(20)))
                             case .sprints, .milestones:
@@ -428,7 +384,7 @@ struct MomentumView: View {
                     .padding(.bottom, 24)
                 }
                 .background(Theme.bg)
-                .navigationTitle(kind == .curve ? "Compound curve" : kind == .insights ? "Insights" : "Check-in history")
+                .navigationTitle(kind == .curve ? "Compound curve" : "Check-in history")
                 .inlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { deepDive = nil } }
@@ -545,6 +501,7 @@ private struct CompactHeatmapCard: View {
 
             ContributionGridView(cells: t.contributions, externalRangeDays: rangeDays, accent: color)
 
+            let ms = Milestones.forHabit(t.habit)
             HStack(spacing: 6) {
                 if rangeVotes == totalVotes {
                     Text("\(totalVotes) \(totalVotes == 1 ? "vote" : "votes")")
@@ -559,6 +516,17 @@ private struct CompactHeatmapCard: View {
                     if p.status == "ready" {
                         Text("· Check ready").foregroundStyle(Theme.accent).fontWeight(.semibold)
                     }
+                }
+                if let next = ms.next {
+                    Spacer(minLength: 4)
+                    Text("\(next.remaining) to \(next.count)")
+                        .foregroundStyle(color)
+                        .fontWeight(.medium)
+                } else if let top = ms.earned.last {
+                    Spacer(minLength: 4)
+                    Text("\(top.count)+ ✓")
+                        .foregroundStyle(Theme.green)
+                        .fontWeight(.semibold)
                 }
             }
             .font(.ui(11.5))
@@ -680,6 +648,8 @@ struct HabitMomentumCard: View {
             ContributionGridView(cells: t.contributions, accent: color)
             obstacles
             phaseLadder
+            HabitMilestonesSection(habit: t.habit, accent: color)
+                .padding(.top, 4)
             if let footer { footer }
         }
         .padding(18)
