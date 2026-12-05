@@ -62,6 +62,9 @@ struct HabitDraft {
     /// Kept for backwards compatibility with older form checks; defaults true
     /// so creating a habit isn't blocked by a mandatory checkbox.
     var confirmedQuick = true
+    /// The sentence's optional amount has been asked for (filled or skipped),
+    /// so its "(how much?)" slot no longer shows. Never saved.
+    var amountSettled = false
 
     var breaking: Bool { kind == "break" }
     var taper: Bool { breaking && breakMode == "taper" }
@@ -95,6 +98,9 @@ struct HabitDraft {
         celebration = h.celebration ?? ""
         temptationBundle = h.temptationBundle ?? ""
         targetText = phase?.targetText ?? ""
+        // A blank amount was saved as the action itself; read it back as blank.
+        if let a = h.action?.trimmed, !a.isEmpty, targetText.trimmed.caseInsensitiveCompare(a) == .orderedSame { targetText = "" }
+        amountSettled = true
         definitionOfDone = phase?.definitionOfDone ?? ""
         targetCount = phase?.targetCount ?? 14
         dailyLimit = phase?.dailyLimit ?? 2

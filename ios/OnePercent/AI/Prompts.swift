@@ -140,7 +140,7 @@ enum Prompts {
             "Type: \(breaking ? "Breaking a habit — \(d.breakMode == "taper" ? "taper down" : "quit entirely")" : "Building a habit")",
             "Goal it serves: \(goalTitle ?? "(none)")",
             "",
-            "The sentence: I will \(d.action.trimmed.nonEmpty ?? "[action]"), \(HabitSentence.cueText(d) ?? "[cue]") so that I can become \(HabitSentence.identityText(d.title) ?? "[title]")",
+            "The sentence: I will \(d.action.trimmed.nonEmpty ?? "[action]")\(TodayState.amountPhrase(HabitSentence.amountText(d)) ?? ""), \(HabitSentence.cueText(d) ?? "[cue]"), so that I can become \(HabitSentence.identityText(d.title) ?? "[title]")",
             "",
             "The habit",
             "- \(breaking ? "What I'll do instead" : "What I'll do") (action): \(v(d.action))",

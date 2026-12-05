@@ -57,3 +57,31 @@ struct AmountPhraseTests {
         #expect(TodayState.amountPhrase("  ") == nil)
     }
 }
+
+// The optional amount in the habit sentence ("I will meditate for 5 minutes, …").
+@MainActor struct SentenceAmountTests {
+    private func draft(action: String, target: String, kind: String = "build") -> HabitDraft {
+        var d = HabitDraft()
+        d.kind = kind
+        d.action = action
+        d.targetText = target
+        return d
+    }
+
+    @Test func amountJoinsTheSentence() {
+        #expect(HabitSentence.amountText(draft(action: "meditate", target: "5 minutes")) == "5 minutes")
+    }
+
+    @Test func blankOrSameAsActionMeansNoAmount() {
+        #expect(HabitSentence.amountText(draft(action: "go to bed on time", target: "")) == nil)
+        #expect(HabitSentence.amountText(draft(action: "Go to bed on time", target: "go to bed on time")) == nil)
+    }
+
+    @Test func olderTargetsThatRepeatTheActionKeepOnlyTheAmount() {
+        #expect(HabitSentence.amountText(draft(action: "Go for a walk", target: "Go for a walk 10 mins")) == "10 mins")
+    }
+
+    @Test func breakHabitsKeepTheirMilestoneOutOfTheSentence() {
+        #expect(HabitSentence.amountText(draft(action: "skip the scroll", target: "Stay scroll-free 14 days", kind: "break")) == nil)
+    }
+}

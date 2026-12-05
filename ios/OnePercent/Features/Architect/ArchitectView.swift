@@ -18,7 +18,7 @@ struct ArchitectSeed: Identifiable {
 
 /// The three blanks in the habit sentence.
 enum SentenceBlank: String, Identifiable {
-    case action, cue, identity
+    case action, amount, cue, identity
     var id: String { rawValue }
 }
 
@@ -79,7 +79,7 @@ struct ArchitectView: View {
             // Finishing the last blank of a new habit moves straight on.
             if goToDetails { goToDetails = false; showDetails = true }
         }) { blank in
-            BlankEditor(start: blank, d: $d, existingActions: existingActions) {
+            BlankEditor(start: blank, d: $d, existingActions: existingActions, allowAmount: needsTarget) {
                 if editing == nil && sentenceMissing.isEmpty && !atCap { goToDetails = true }
             }
         }
@@ -145,6 +145,7 @@ struct ArchitectView: View {
 
     private var firstEmptyBlank: SentenceBlank? {
         if d.action.trimmed.isEmpty && editing == nil { return .action }
+        if !breaking && needsTarget && !d.amountSettled && d.targetText.trimmed.isEmpty { return .amount }
         if !HabitSentence.cueFilled(d) { return .cue }
         if d.title.trimmed.isEmpty { return .identity }
         return nil
@@ -233,32 +234,29 @@ struct ArchitectView: View {
         }
     }
 
+    /// Build habits: the amount lives in the sentence, so this is just the
+    /// hard-day version. Break habits keep their milestone or cap here — it
+    /// doesn't read inside "I will skip the scroll…".
     @ViewBuilder private var targetSection: some View {
-        if editing != nil && !needsTarget {
-            section(breaking ? "Milestone" : "How much") {
-                Text("This habit’s current phase has graduated. Set the next \(breaking ? "milestone" : "target") from its detail card on Today.")
+        if !breaking {
+            section("On a hard day", trailing: "Optional") {
+                label("The 2-minute version")
+                failSafeField
+            }
+        } else if editing != nil && !needsTarget {
+            section("Milestone") {
+                Text("This habit’s current phase has graduated. Set the next milestone from its detail card on Today.")
                     .font(.ui(13)).foregroundStyle(Theme.faint)
-                if !breaking {
-                    label("On a hard day — the 2-minute version").padding(.top, 6)
-                    failSafeField
-                }
             }
         } else {
-            section(breaking ? (taper ? "Daily cap" : "Milestone") : "How much?", trailing: "Optional") {
-                if !breaking { label("To start") }
-                TextField(breaking ? (taper ? "≤2 a day" : "Stay scroll-free after 10pm") : "5 mins", text: $d.targetText, axis: .vertical)
+            section(taper ? "Daily cap" : "Milestone", trailing: "Optional") {
+                TextField(taper ? "≤2 a day" : "Stay scroll-free after 10pm", text: $d.targetText, axis: .vertical)
                     .inputBox()
                 if taper {
                     Stepper("Daily limit: \(d.dailyLimit)", value: $d.dailyLimit, in: 0...1000).font(.ui(14))
                 }
-                Text(breaking
-                     ? "Leave it blank and every clean day counts the same."
-                     : "Start smaller than feels useful — it grows each time you pass a check. Leave it blank if there’s no amount, like going to bed on time.")
+                Text("Leave it blank and every clean day counts the same.")
                     .font(.ui(12)).foregroundStyle(Theme.faint)
-                if !breaking {
-                    label("On a hard day — the 2-minute version").padding(.top, 6)
-                    failSafeField
-                }
             }
         }
     }
@@ -778,8 +776,9 @@ struct ArchitectView: View {
 
 // MARK: - The habit sentence
 
-/// "I will [action], [when/where] so that I can become [who]." Each blank is
-/// a link; tapping it opens that blank's editor.
+/// "I will [action] [how much], [when/where], so that I can become [who]."
+/// Each blank is a link; tapping it opens that blank's editor. The amount is
+/// optional and build-only: once asked for and skipped, the gap closes up.
 struct HabitSentence: View {
     let d: HabitDraft
     let size: CGFloat
@@ -803,6 +802,7 @@ struct HabitSentence: View {
             .accessibilityLabel(plain)
             .accessibilityActions {
                 Button(d.breaking ? "Edit what you’ll do instead" : "Edit what you’ll do") { onTap(.action) }
+                if !d.breaking { Button("Edit how much") { onTap(.amount) } }
                 Button("Edit when and where") { onTap(.cue) }
                 Button("Edit who you’ll become") { onTap(.identity) }
             }
@@ -822,16 +822,44 @@ struct HabitSentence: View {
         let (pa, pc, pi) = placeholders
         var s = AttributedString("I will ")
         s += blank(.action, parts.action, pa)
+        if let (joiner, words) = amountWords {
+            s += AttributedString(joiner)
+            s += blank(.amount, words, "")
+        } else if showAmountSlot {
+            s += AttributedString(" ")
+            s += blank(.amount, nil, "(how much?)")
+        }
         s += AttributedString(", ")
         s += blank(.cue, parts.cue, pc)
-        s += AttributedString(" so that I can become ")
+        s += AttributedString(", so that I can become ")
         s += blank(.identity, parts.identity, pi)
         return s
     }
 
     private var plain: String {
         let (pa, pc, pi) = placeholders
-        return "I will \(parts.action ?? pa), \(parts.cue ?? pc) so that I can become \(parts.identity ?? pi)"
+        let amount = amountWords.map { $0.0 + $0.1 } ?? ""
+        return "I will \(parts.action ?? pa)\(amount), \(parts.cue ?? pc), so that I can become \(parts.identity ?? pi)"
+    }
+
+    /// An empty amount slot shows until the composer has asked for it.
+    private var showAmountSlot: Bool { !d.breaking && !d.amountSettled }
+
+    /// The amount as it joins the action: (" ", "for 5 minutes"), (" ", "10
+    /// pages"), or (" · ", "start at 9:30pm") for free text.
+    private var amountWords: (String, String)? {
+        guard let phrase = TodayState.amountPhrase(Self.amountText(d)) else { return nil }
+        if phrase.hasPrefix(" · ") { return (" · ", String(phrase.dropFirst(3))) }
+        return (" ", phrase.trimmed)
+    }
+
+    /// The draft's amount, minus anything that just repeats the action.
+    static func amountText(_ d: HabitDraft) -> String? {
+        guard !d.breaking else { return nil }
+        let t = d.targetText.trimmed, a = d.action.trimmed
+        guard !t.isEmpty, t.caseInsensitiveCompare(a) != .orderedSame else { return nil }
+        if !a.isEmpty, t.lowercased().hasPrefix(a.lowercased()) { return String(t.dropFirst(a.count)).trimmed.nonEmpty }
+        return t
     }
 
     private func blank(_ b: SentenceBlank, _ value: String?, _ placeholder: String) -> AttributedString {
@@ -876,6 +904,8 @@ struct BlankEditor: View {
     @Binding var d: HabitDraft
     /// The user's other habits, offered as anchors to stack onto.
     var existingActions: [String] = []
+    /// False when the habit's amount can't be edited here (a graduated phase).
+    var allowAmount = true
     /// Called when the last blank is done (not when the sheet is swiped away).
     var onFinish: () -> Void = {}
 
@@ -885,15 +915,18 @@ struct BlankEditor: View {
     @State private var showHelp = false
 
     private var breaking: Bool { d.breaking }
-    private static let order: [SentenceBlank] = [.action, .cue, .identity]
-    private var index: Int { Self.order.firstIndex(of: step) ?? 0 }
-    private var isLast: Bool { index == Self.order.count - 1 }
+    /// Build habits ask how much; break habits keep their milestone in the details.
+    private var order: [SentenceBlank] {
+        !breaking && allowAmount ? [.action, .amount, .cue, .identity] : [.action, .cue, .identity]
+    }
+    private var index: Int { order.firstIndex(of: step) ?? 0 }
+    private var isLast: Bool { index == order.count - 1 }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Eyebrow(eyebrow, color: Theme.ink2)
-                Text("\(index + 1) of 3").font(.ui(12)).foregroundStyle(Theme.faint)
+                Text("\(index + 1) of \(order.count)").font(.ui(12)).foregroundStyle(Theme.faint)
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.down").font(.ui(15, weight: .semibold))
@@ -967,7 +1000,7 @@ struct BlankEditor: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
         .sensoryFeedback(.selection, trigger: step)
         .onAppear {
-            step = start
+            step = order.contains(start) ? start : .action
             focusIfTyping()
         }
         .onChange(of: d.cueType) { _, _ in focusIfTyping() }
@@ -985,7 +1018,7 @@ struct BlankEditor: View {
                 input
                 Spacer(minLength: 4)
                 if index > 0 {
-                    arrow("chevron.left", label: "Previous") { go(to: Self.order[index - 1]) }
+                    arrow("chevron.left", label: "Previous") { go(to: order[index - 1]) }
                 }
                 arrow(isLast ? "checkmark" : "chevron.right", label: isLast ? "Done" : "Next") { advance() }
             }
@@ -998,6 +1031,8 @@ struct BlankEditor: View {
         switch step {
         case .action:
             field(breaking ? "what you’ll do instead" : "your habit", $d.action, prefix: nil)
+        case .amount:
+            field("e.g. 5 minutes", $d.targetText, prefix: nil)
         case .identity:
             field(breaking ? "who you’ll be" : "who you’re becoming", $d.title, prefix: nil)
         case .cue:
@@ -1044,16 +1079,19 @@ struct BlankEditor: View {
     // MARK: Moving between blanks
 
     private func go(to blank: SentenceBlank) {
+        // Leaving the amount step settles it, filled or not.
+        if step == .amount { d.amountSettled = true }
         withAnimation(.easeInOut(duration: 0.2)) { step = blank; showHelp = false }
         focusIfTyping()
     }
 
     private func advance() {
+        if step == .amount { d.amountSettled = true }
         if isLast {
             onFinish()
             dismiss()
         } else {
-            go(to: Self.order[index + 1])
+            go(to: order[index + 1])
         }
     }
 
@@ -1066,6 +1104,13 @@ struct BlankEditor: View {
     private func pick(_ s: String) {
         switch step {
         case .action: d.action = s
+        case .amount:
+            if s == Self.noAmount {
+                d.targetText = ""
+                advance()
+            } else {
+                d.targetText = s
+            }
         case .identity: d.title = s
         case .cue:
             switch d.cueType {
@@ -1079,6 +1124,7 @@ struct BlankEditor: View {
     private func isCurrent(_ s: String) -> Bool {
         let current: String = switch step {
         case .action: d.action
+        case .amount: d.targetText
         case .identity: d.title
         case .cue: d.cueType == "time" ? d.cueTime : d.cueType == "location" ? d.cueLocation : d.anchorRoutine
         }
@@ -1092,8 +1138,12 @@ struct BlankEditor: View {
         return date.formatted(date: .omitted, time: .shortened)
     }
 
+    private static let noAmount = "No amount — just do it"
+
     private var suggestions: [String] {
         switch step {
+        case .amount:
+            return ["2 minutes", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "10 pages", Self.noAmount]
         case .action:
             return breaking
                 ? ["skip the scroll", "leave my phone in another room", "drink a glass of water instead", "take three slow breaths", "go for a short walk"]
@@ -1124,6 +1174,7 @@ struct BlankEditor: View {
     private var eyebrow: String {
         switch step {
         case .action: breaking ? "What you’ll do instead" : "Define the habit"
+        case .amount: "How much"
         case .cue: "Get specific"
         case .identity: "Ground it in an identity"
         }
@@ -1132,6 +1183,7 @@ struct BlankEditor: View {
     private var question: String {
         switch step {
         case .action: breaking ? "What will you do instead? Keep it small." : "What’s the habit? Keep it small and specific."
+        case .amount: "How much, to start? This one’s optional."
         case .cue: breaking ? "When does the urge usually strike?" : "When will you do it?"
         case .identity: breaking ? "Who will you be without it?" : "Who does this habit make you?"
         }
@@ -1142,7 +1194,9 @@ struct BlankEditor: View {
         case .action:
             breaking
                 ? "Fighting an urge with willpower alone rarely lasts. Give it somewhere to go: a small, specific thing you’ll do in its place."
-                : "Name a clear action you could picture yourself doing. The amount (15 mins, 10 pages) goes in the details, so keep this to the verb."
+                : "Name a clear action you could picture yourself doing. Keep it to the verb — the amount comes next."
+        case .amount:
+            "Start smaller than feels useful. Each time you pass an Automaticity Check the amount steps up, and the sentence grows with it. Skip it if there’s no amount, like going to bed on time."
         case .cue:
             breaking
                 ? "Most bad habits run off the same few cues. Name the moment, and you can plan for it or set a reminder just before."
