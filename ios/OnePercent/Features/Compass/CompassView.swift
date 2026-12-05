@@ -462,7 +462,7 @@ private struct GoalEditor: View {
                 Text("Plus \(habits.filter(\.isAnchor).count) of your anchors.").font(.ui(11.5)).foregroundStyle(Theme.faint)
             }
             Button {
-                router.architect = ArchitectSeed(goal: goal, interviewSeed: goal.title)
+                router.architect = ArchitectSeed(goal: goal)
             } label: { Label("Design a habit", systemImage: "hammer").font(.ui(13, weight: .semibold)).foregroundStyle(Theme.buttonText) }
                 .buttonStyle(.borderedProminent).tint(Theme.button)
                 .disabled(goal.title.trimmed.isEmpty)

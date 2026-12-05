@@ -56,13 +56,8 @@ func expectPrompts(_ p: [String: Any], ctx: ModelContext, now: Date, tz: String)
     // The Compass prompts were rewritten for the one-page Compass (values,
     // areas, goals) and no longer match the web's three-stage ones; their
     // fixtures (compassReality / compassFirstStep) are retired. See CompassTests.
-    same("interview build", Prompts.blueprintInterviewSystem(kind: "build", personalContext: pc, assessment: assessment, goalTitle: nil), p["interviewBuild"])
-    same("interview break", Prompts.blueprintInterviewSystem(kind: "break", personalContext: pc, assessment: assessment, goalTitle: p["goalTitle"] as? String), p["interviewBreak"])
-
-    let draft = p["draftBreak"] as! [String: Any]
-    let draftMessages = [("model", "Hello."), ("user", "Ready."), ("model", "Why?"), ("user", "Sleep.")].map { ChatMessage(role: $0.0, text: $0.1) }
-    same("draft system", Prompts.blueprintDraftSystem(kind: "break"), draft["system"])
-    same("draft prompt", Prompts.blueprintDraftPrompt(draftMessages, personalContext: pc, assessment: assessment), draft["prompt"])
+    // The blueprint interview prompts went with the on-device co-design;
+    // habit design now hands off to Claude (Prompts.habitDesignSystem/Body).
 
     let context = Prompts.userContext(habits: habits, goals: goals, checkIns: checkIns, personalContext: pc, now: now, tz: tz)
     same("coach", Prompts.coachSystem(userContext: context, passages: ""), p["coach"])

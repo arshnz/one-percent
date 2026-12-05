@@ -292,13 +292,6 @@ struct MacTodayView: View {
             if !off.isEmpty {
                 Section("Not today") { ForEach(off) { row($0, p) } }
             }
-            let running = habits.filter { $0.archivedAt == nil && $0.pausedAt == nil }.count
-            if running > 2 {
-                Section {
-                    Text("You’re running \(running) habits. The rule of thumb is one personal, one professional — consider pausing the rest until one feels automatic.")
-                        .font(.ui(12)).foregroundStyle(Theme.ink2)
-                } header: { Text("A word on focus") }
-            }
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)

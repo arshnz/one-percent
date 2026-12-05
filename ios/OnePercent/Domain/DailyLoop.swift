@@ -134,7 +134,8 @@ enum DailyLoop {
         var reps = 0
         if let phase {
             reps = Phases.completedReps(phase)
-            if phase.status == "active" && reps >= phase.targetCount {
+            // A target of 0 is a lifelong habit: it never comes up for a check.
+            if phase.status == "active" && phase.targetCount > 0 && reps >= phase.targetCount {
                 phase.status = "ready"
                 phase.updatedAt = Date()
                 ready = true

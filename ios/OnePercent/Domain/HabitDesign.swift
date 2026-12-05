@@ -16,8 +16,10 @@ struct LadderStep: Equatable, Identifiable {
     var id = UUID()
 }
 
-/// The Architect form, field for field.
-struct HabitDraft: Equatable {
+/// The Architect form, field for field. Deliberately not Equatable: a
+/// hand-written == that skipped fields made SwiftUI drop edits to them
+/// (times per week, the automaticity count, the cue type) without redrawing.
+struct HabitDraft {
     var kind = "build"
     var goal: Goal?
     var breakMode = "abstain"
@@ -63,14 +65,10 @@ struct HabitDraft: Equatable {
 
     var breaking: Bool { kind == "break" }
     var taper: Bool { breaking && breakMode == "taper" }
+    /// A lifelong habit (sleep on time, say) never takes an Automaticity
+    /// Check: its phase is saved with a target count of 0.
+    var ongoing: Bool { targetCount == 0 }
 
-    static func == (a: Self, b: Self) -> Bool {
-        a.title == b.title && a.action == b.action && a.kind == b.kind && a.goal === b.goal && a.extraPhases == b.extraPhases && a.setbacks == b.setbacks
-            && a.failSafeAction == b.failSafeAction && a.targetText == b.targetText && a.days == b.days && a.scheduleType == b.scheduleType
-            // SwiftUI skips redrawing on "equal" state, so a field the editor
-            // shows only through a custom Binding has to be compared here.
-            && a.healthMetric == b.healthMetric && a.healthThreshold == b.healthThreshold && a.healthWorkoutType == b.healthWorkoutType
-    }
 
     init() {}
 
@@ -164,7 +162,7 @@ enum HabitDesign {
     static func isValid(_ d: HabitDraft, editing: Habit?, liveCount: Int) -> Bool {
         let needsTarget = editing == nil || editingPhase(editing!) != nil
         return !d.title.trimmed.isEmpty && cueValid(d) && !d.failSafeAction.trimmed.isEmpty
-            && (!needsTarget || (!d.targetText.trimmed.isEmpty && d.targetCount > 0))
+            && (!needsTarget || (!d.targetText.trimmed.isEmpty && d.targetCount >= 0))
             && d.extraPhases.allSatisfy { !$0.targetText.trimmed.isEmpty && $0.targetCount > 0 }
             && (d.scheduleType == "weekly" || !d.days.isEmpty)
             && d.confirmedQuick
@@ -249,7 +247,7 @@ enum HabitDesign {
         apply(d, to: h)
 
         let first = LadderStep(targetText: d.targetText, definitionOfDone: d.definitionOfDone, targetCount: d.targetCount, dailyLimit: d.dailyLimit)
-        for (i, step) in ([first] + d.extraPhases).prefix(6).enumerated() {
+        for (i, step) in ([first] + (d.ongoing ? [] : d.extraPhases)).prefix(6).enumerated() {
             let p = Phase(phaseNumber: i + 1, targetText: step.targetText.trimmed)
             ctx.insert(p)
             p.habit = h
@@ -277,6 +275,8 @@ enum HabitDesign {
             phase.definitionOfDone = clean(d.definitionOfDone)
             phase.targetCount = d.targetCount
             phase.dailyLimit = rules.taper ? d.dailyLimit : nil
+            // Made lifelong while waiting on its check: nothing to check now.
+            if d.ongoing && phase.status == "ready" { phase.status = "active" }
             phase.updatedAt = Date()
         }
         for uid in removedPhaseUids {

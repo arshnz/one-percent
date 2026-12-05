@@ -9,9 +9,6 @@ enum AIFeatures {
     /// Plug every AI surface into its screen. Called once at launch.
     @MainActor static func register() {
         CoachSlot.factory = { AnyView(CoachView()) }
-        BlueprintSlot.factory = { kind, goal, seed, apply in
-            AnyView(BlueprintInterviewView(kind: kind, goal: goal, seed: seed, onApply: apply))
-        }
         CompassAISlot.factory = { AnyView(CompassAIHelper()) }
     }
 }
@@ -284,119 +281,21 @@ struct CoachChatView: View {
     }
 }
 
-// MARK: - Blueprint interview
+// MARK: - Habit design pasted back from Claude
 
-struct BlueprintInterviewView: View {
-    let kind: String
-    let goal: Goal?
-    let seed: String?
-    let onApply: (HabitDraft) -> Void
-
-    @Query private var profiles: [Profile]
-    @State private var open = false
-    @State private var messages: [ChatMessage] = []
-    @State private var streaming = false
-    @State private var drafting = false
-    @State private var error: String?
-    @State private var handOff: HandOff?
-
-    private var breaking: Bool { kind == "break" }
-    private var opener: String {
-        breaking
-            ? "Let's design your way out of this properly — a plan you'll actually keep. First, the honest question: what's the real problem this habit is solving for you? What do you get from it in the moment?"
-            : "Let's co-design this habit so it's genuinely yours. First, the real question underneath it: what problem is this habit actually solving for you — what do you want it to change?"
-    }
-    private var userTurns: Int { messages.filter { $0.role == "user" }.count }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Co-design it with AI", systemImage: "bubble.left.and.text.bubble.right").font(.ui(15, weight: .semibold))
-                Spacer()
-                if open { Button("Minimize") { open = false }.font(.ui(13)) }
-            }
-            Text(breaking ? "A few quick questions and I'll draft the whole plan — in your own words — for you to review below."
-                 : "Answer a few questions and I'll draft the whole blueprint — in your own words — for you to review and tweak below.")
-                .font(.ui(13)).foregroundStyle(Theme.ink2)
-            if open {
-                GuidedChatView(messages: $messages, modelName: "Interviewer", system: system, placeholder: "Type your answer…", onStreamingChange: { streaming = $0 })
-                if let error { Text(error).font(.ui(13)).foregroundStyle(Theme.red) }
-                HStack {
-                    Button { draft() } label: {
-                        Label(drafting ? "Drafting…" : "Draft it", systemImage: "sparkles")
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(userTurns < 2 || streaming || drafting)
-                    .opacity(userTurns < 2 || streaming || drafting ? 0.4 : 1)
-                    Button { handOff = draftHandOff() } label: { Image(systemName: "arrow.up.forward.app") }
-                        .buttonStyle(SecondaryButtonStyle()).frame(width: 60)
-                        .accessibilityLabel("Hand off the draft")
-                }
-                if userTurns < 2 { Text("Answer a couple of questions first.").font(.ui(12)).foregroundStyle(Theme.faint) }
-            } else {
-                Button("Start co-design") { open = true }.buttonStyle(SecondaryButtonStyle())
-            }
-        }
-        .padding(18)
-        .card()
-        .onAppear {
-            guard messages.isEmpty else { return }
-            messages = [ChatMessage(role: "model", text: opener)]
-            // From the Compass: its rough sentence opens the interview.
-            if let s = seed?.trimmed.nonEmpty {
-                messages.append(ChatMessage(role: "user", text: s))
-                open = true
-            }
-        }
-        .sheet(item: $handOff) { h in
-            HandOffSheet(handOff: h) { pasted in
-                guard let obj = PastedJSON.object(pasted) as? [String: Any],
-                      let data = try? JSONSerialization.data(withJSONObject: obj),
-                      let b = try? JSONDecoder().decode(PastedBlueprint.self, from: data) else {
-                    error = "That didn’t look like the blueprint JSON — try copying the whole reply."
-                    return
-                }
-                onApply(b.draft(kind: kind, goal: goal))
-            }
-        }
-    }
-
-    private func system() -> String {
-        Prompts.blueprintInterviewSystem(kind: kind, personalContext: profiles.first?.personalContext, assessment: profiles.first?.assessment, goalTitle: goal?.title)
-    }
-
-    private func draft() {
-        drafting = true
-        error = nil
-        let budget = AIEngine.promptBudget
-        let prompt = AIEngine.clip(Prompts.blueprintDraftPrompt(messages, personalContext: profiles.first?.personalContext, assessment: profiles.first?.assessment), to: budget)
-        Task {
-            do {
-                let out = try await AIEngine.generate(BlueprintOut.self, system: Prompts.blueprintDraftSystem(kind: kind), prompt: prompt)
-                var d = out.draft(kind: kind)
-                d.goal = goal
-                onApply(d)
-            } catch {
-                self.error = (error as? LocalizedError)?.errorDescription
-            }
-            drafting = false
-        }
-    }
-
-    private func draftHandOff() -> HandOff {
-        let body = Prompts.blueprintDraftPrompt(messages, personalContext: profiles.first?.personalContext, assessment: profiles.first?.assessment)
-            + "\n\nReply with ONLY a JSON object with these keys: identityStatement, action (short imperative verb phrase, 1 to 3 words, e.g. Meditate), why, cueType (habit_stack|time|location), anchorRoutine, cueTime, cueLocation, failSafeAction, celebration, temptationBundle, nightstandRule"
-            + (breaking ? ", breakMode (abstain|taper), avoidTrigger, replacementAction, frictionDevice" : "")
-            + ", phases (array of {targetText, definitionOfDone, targetCount, dailyLimit})."
-        return HandOff(title: "Hand off the blueprint", prompt: HandOff.compose(system: Prompts.blueprintDraftSystem(kind: kind), body: body), pasteLabel: "Paste the JSON they send back")
-    }
-}
-
-/// A blueprint pasted back from another AI — every field optional.
-struct PastedBlueprint: Decodable {
-    var identityStatement, action, why, cueType, anchorRoutine, cueTime, cueLocation, failSafeAction: String?
-    var celebration, temptationBundle, nightstandRule, breakMode, avoidTrigger, replacementAction, frictionDevice: String?
+/// The JSON Claude sends back from the habit-design hand-off. Every key is
+/// optional: a key left out keeps what the form already has.
+struct PastedHabitDesign: Decodable {
+    var title, action, why, cueType, anchorRoutine, cueTime, cueLocation, failSafeAction: String?
+    var targetText, definitionOfDone, celebration, temptationBundle: String?
+    var breakMode, avoidTrigger, replacementAction, frictionDevice, nightstandRule: String?
+    var checkStyle, checkQuestion, scheduleType: String?
+    var targetCount, dailyLimit, timesPerWeek: Int?
+    var days: [Int]?
+    var setbacks: [SetbackPlan]?
     var phases: [Step]?
+    // Older hand-offs called the name this.
+    var identityStatement: String?
 
     struct Step: Decodable {
         var targetText: String?
@@ -405,17 +304,50 @@ struct PastedBlueprint: Decodable {
         var dailyLimit: Int?
     }
 
-    func draft(kind: String, goal: Goal?) -> HabitDraft {
-        let out = BlueprintOut(
-            identityStatement: identityStatement ?? "", action: action ?? "", why: why ?? "", cueType: cueType ?? "habit_stack", anchorRoutine: anchorRoutine ?? "",
-            cueTime: cueTime ?? "", cueLocation: cueLocation ?? "", failSafeAction: failSafeAction ?? "", celebration: celebration ?? "",
-            temptationBundle: temptationBundle ?? "", nightstandRule: nightstandRule ?? "", breakMode: breakMode ?? "",
-            avoidTrigger: avoidTrigger ?? "", replacementAction: replacementAction ?? "", frictionDevice: frictionDevice ?? "",
-            phases: (phases ?? []).map { BlueprintPhase(targetText: $0.targetText ?? "", definitionOfDone: $0.definitionOfDone ?? "", targetCount: $0.targetCount ?? 14, dailyLimit: $0.dailyLimit ?? 0) }
-        )
-        var d = out.draft(kind: kind)
-        d.goal = goal
-        return d
+    static func parse(_ text: String) -> PastedHabitDesign? {
+        guard let obj = PastedJSON.object(text) as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: obj) else { return nil }
+        return try? JSONDecoder().decode(PastedHabitDesign.self, from: data)
+    }
+
+    func apply(to d: inout HabitDraft) {
+        func set(_ value: String?, _ field: inout String) { if let v = value?.trimmed { field = v } }
+        set(title ?? identityStatement, &d.title)
+        set(action, &d.action)
+        set(why, &d.whyText)
+        if let c = cueType, ["habit_stack", "time", "location"].contains(c) { d.cueType = c }
+        set(anchorRoutine, &d.anchorRoutine)
+        if let t = cueTime?.trimmed, t.isEmpty || LocalDate.parseHHMM(t) != nil { d.cueTime = t }
+        set(cueLocation, &d.cueLocation)
+        set(failSafeAction, &d.failSafeAction)
+        set(targetText, &d.targetText)
+        set(definitionOfDone, &d.definitionOfDone)
+        set(celebration, &d.celebration)
+        set(temptationBundle, &d.temptationBundle)
+        if d.breaking {
+            if let m = breakMode, ["abstain", "taper"].contains(m) { d.breakMode = m }
+            set(avoidTrigger, &d.avoidTrigger)
+            set(replacementAction, &d.replacementAction)
+            set(frictionDevice, &d.frictionDevice)
+            set(nightstandRule, &d.nightstandRule)
+            if let l = dailyLimit { d.dailyLimit = max(0, l) }
+        }
+        if let s = checkStyle, ["hold", "yesno"].contains(s) { d.checkStyle = s }
+        set(checkQuestion, &d.checkQuestion)
+        if let t = targetCount { d.targetCount = min(max(0, t), 1000) }
+        if let s = scheduleType, ["days", "weekly"].contains(s) { d.scheduleType = s }
+        if let days { let clean = Array(Set(days.filter { (0...6).contains($0) })).sorted(); if !clean.isEmpty { d.days = clean } }
+        if let n = timesPerWeek { d.timesPerWeek = min(max(1, n), 6) }
+        if let setbacks { d.setbacks = Array(setbacks.prefix(3)) }
+        if let phases, !d.ongoing {
+            // Keep the uids of steps already saved, in order, so an edit updates
+            // them rather than piling new ones behind.
+            let uids = d.extraPhases.compactMap(\.uid)
+            d.extraPhases = phases.prefix(4).enumerated().map { i, p in
+                LadderStep(uid: i < uids.count ? uids[i] : nil, targetText: p.targetText ?? "", definitionOfDone: p.definitionOfDone ?? "",
+                           targetCount: max(1, p.targetCount ?? 21), dailyLimit: max(0, p.dailyLimit ?? 0))
+            }
+        }
     }
 }
 

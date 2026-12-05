@@ -1,17 +1,25 @@
 import SwiftUI
 import SwiftData
 
-// The Architect — design a habit without drowning in a 25-field worksheet.
-// Essentials up front (identity, target, when/schedule, 2-minute fallback);
-// deeper behaviour-design levers (why, check style, temptation bundle,
-// celebration, phase ladder, setback plans) live inside Fine-tune.
+// The Architect — design one habit in two steps.
+//   1. The sentence: "I will [action], [when/where] so that I can become [who]."
+//      Three tappable blanks, nothing else. That's the habit.
+//   2. The details: target, schedule, Automaticity Check, 2-minute version,
+//      reminder, goal, and Fine-tune for everything optional.
+// Editing an existing habit opens straight onto the details, with the
+// sentence still tappable at the top. Claude can help through a copy-paste
+// hand-off that carries every field.
 
 struct ArchitectSeed: Identifiable {
     var habit: Habit?
     var goal: Goal?
-    /// A rough sentence handed over by the Compass, for the blueprint interview.
-    var interviewSeed: String?
     let id = UUID()
+}
+
+/// The three blanks in the habit sentence.
+enum SentenceBlank: String, Identifiable {
+    case action, cue, identity
+    var id: String { rawValue }
 }
 
 struct ArchitectView: View {
@@ -22,74 +30,46 @@ struct ArchitectView: View {
     @Environment(Toasts.self) private var toasts
     @Query(sort: \Goal.createdAt) private var goals: [Goal]
     @Query(filter: #Predicate<Habit> { $0.archivedAt == nil }) private var live: [Habit]
+    @Query private var profiles: [Profile]
 
     @State private var d = HabitDraft()
     @State private var removedPhaseUids: [String] = []
     @State private var confirmDelete = false
     @State private var loaded = false
     @State private var showFineTune = false
+    @State private var showDetails = false
+    @State private var editingBlank: SentenceBlank?
+    @State private var goToDetails = false
+    @State private var handOff: HandOff?
 
     private var editing: Habit? { seed.habit }
     private var breaking: Bool { d.breaking }
     private var taper: Bool { d.taper }
     private var needsTarget: Bool { editing == nil || editing.flatMap(HabitDesign.editingPhase) != nil }
     private var activeGoals: [Goal] { goals.filter { $0.status == "active" } }
-    private var runningCount: Int { live.filter { $0.pausedAt == nil }.count }
     private var atCap: Bool { editing == nil && live.count >= HabitDesign.maxHabits }
-    private var valid: Bool { HabitDesign.isValid(d, editing: editing, liveCount: live.count) }
+    private var valid: Bool { HabitDesign.isValid(d, editing: editing, liveCount: live.count) && sentenceMissing.isEmpty }
+    private var reps: String { breaking ? "clean days" : "reps" }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if editing == nil && runningCount >= 2 && !atCap {
-                        (Text("A word on focus: ").fontWeight(.semibold).foregroundStyle(Theme.ink)
-                         + Text("you’re already running \(runningCount) habits. One personal and one professional tends to stick best — consider pausing one before adding another."))
-                            .font(.ui(13)).foregroundStyle(Theme.ink2)
-                            .padding(.horizontal, 14).padding(.vertical, 11)
-                            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.3)))
-                    }
-                    if editing == nil { kindPicker }
-                    if editing == nil, let interview = BlueprintSlot.make(kind: d.kind, goal: d.goal, seed: seed.interviewSeed, apply: applyBlueprint) {
-                        interview
-                    }
-                    essentialsCard
-                    whenAndScheduleCard
-                    fallbackCard
-                    fineTuneSection
-                    hints
-                    if atCap {
-                        Text("You’re already running 6 habits — that’s the ceiling, and one at a time sticks best. Pause or archive one before engineering another.")
-                            .font(.ui(14)).foregroundStyle(Theme.ink)
-                            .padding(14).background(Theme.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    if editing != nil { editActions }
-                }
-                .padding(16)
-                .padding(.bottom, 80)
+            Group {
+                if editing == nil { sentenceStep } else { detailsStep }
             }
-            .background(Theme.bg)
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(editing == nil ? (breaking ? "Break a habit" : "New habit") : "Edit habit")
-            .inlineTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(editing == nil ? "Save" : "Save") { save() }
-                        .fontWeight(.semibold)
-                        .disabled(!valid)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                Button(editing == nil ? (breaking ? "Start breaking this habit" : "Create habit") : "Save changes") { save() }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(!valid).opacity(valid ? 1 : 0.4)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.bar)
-            }
+            .navigationDestination(isPresented: $showDetails) { detailsStep }
         }
         .onAppear(perform: load)
+        .sheet(item: $editingBlank, onDismiss: {
+            // Finishing the last blank of a new habit moves straight on.
+            if goToDetails { goToDetails = false; showDetails = true }
+        }) { blank in
+            BlankEditor(start: blank, d: $d, existingActions: existingActions) {
+                if editing == nil && sentenceMissing.isEmpty && !atCap { goToDetails = true }
+            }
+        }
+        .sheet(item: $handOff) { h in
+            HandOffSheet(handOff: h) { pasted in applyPasted(pasted) }
+        }
         .confirmationDialog("Delete this habit?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete habit", role: .destructive) { archive() }
         } message: {
@@ -97,144 +77,164 @@ struct ArchitectView: View {
         }
     }
 
-    // MARK: Kind picker
+    // MARK: - Step 1: the sentence
 
-    private var kindPicker: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                kindButton("build", "Build a habit", "Grow a good one", "leaf")
-                kindButton("break", "Break a habit", "Quit a bad one", "nosign")
+    private var sentenceStep: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Picker("Kind", selection: $d.kind.animation()) {
+                Text("Build a habit").tag("build")
+                Text("Break a habit").tag("break")
             }
-            if breaking {
-                HStack {
-                    Text("How will you beat it?").font(.ui(13, weight: .medium)).foregroundStyle(Theme.ink2)
-                    Picker("", selection: $d.breakMode) {
-                        Text("Quit entirely").tag("abstain")
-                        Text("Taper down").tag("taper")
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-                }
-            }
-        }
-        .padding(8)
-        .card()
-    }
+            .pickerStyle(.segmented).labelsHidden()
+            .padding(.top, 8)
 
-    private func kindButton(_ value: String, _ label: String, _ sub: String, _ icon: String) -> some View {
-        let on = d.kind == value
-        return Button { withAnimation { d.kind = value } } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(label).font(.ui(14, weight: .semibold))
-                    Text(sub).font(.ui(12)).opacity(0.8)
-                }
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(on ? Theme.buttonText : Theme.ink2)
-            .padding(12)
-            .background(on ? Theme.button : Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
-    }
+            Spacer(minLength: 24)
+            HabitSentence(d: d, size: 32) { editingBlank = $0 }
+            Spacer(minLength: 24)
 
-    // MARK: 1. Essentials
-
-    private var essentialsCard: some View {
-        SectionCard(title: breaking ? "What you’re breaking" : "The habit", icon: "pin") {
-            Field(breaking ? "Habit you’re breaking" : "Habit (identity or name)") {
-                TextField(breaking ? "I am someone who is free of late-night scrolling" : "I am someone who moves every day", text: $d.title, axis: .vertical)
-            }
-            Field(breaking ? "Action (what you do instead)" : "Action (a verb, shown on Today)") {
-                TextField(breaking ? "Skip the scroll" : "Go for a walk", text: $d.action)
-            }
-
-            if editing != nil && !needsTarget {
-                Text("This habit’s current phase has graduated. Define the next \(breaking ? "milestone" : "target") from its detail card on Today.")
+            VStack(alignment: .leading, spacing: 10) {
+                Text(breaking
+                     ? "To break a habit, decide what you’ll do instead, name the moment it usually strikes, and who you’ll be without it."
+                     : "A habit that lasts has three parts: what you’ll do, when and where it happens, and who it makes you.")
+                    .font(.ui(15)).foregroundStyle(Theme.ink2)
+                Text("Tap any underlined part to fill it in.")
                     .font(.ui(13)).foregroundStyle(Theme.faint)
-            } else {
-                Field(breaking ? (taper ? "Daily cap (in words)" : "Daily milestone") : "Daily target") {
-                    TextField(breaking ? (taper ? "≤2 a day" : "Stay scroll-free after 10pm") : "Walk 15 mins on the treadmill", text: $d.targetText, axis: .vertical)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+
+            Button { handOff = makeHandOff() } label: {
+                Label("Or design it with Claude", systemImage: "arrow.up.forward.app")
+                    .font(.ui(14, weight: .medium))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .foregroundStyle(Theme.accent)
+            .padding(.top, 6)
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.bg)
+        .navigationTitle(breaking ? "Break a habit" : "New habit")
+        .inlineTitle()
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        .safeAreaInset(edge: .bottom) {
+            bottomBar(missing: [], label: sentenceMissing.isEmpty ? "Next: the details" : "Fill in your habit", enabled: !atCap,
+                      note: atCap ? "You’re already running \(HabitDesign.maxHabits) habits — pause or archive one first." : nil) {
+                if let first = firstEmptyBlank { editingBlank = first } else { showDetails = true }
+            }
+        }
+    }
+
+    private var firstEmptyBlank: SentenceBlank? {
+        if d.action.trimmed.isEmpty && editing == nil { return .action }
+        if !HabitSentence.cueFilled(d) { return .cue }
+        if d.title.trimmed.isEmpty { return .identity }
+        return nil
+    }
+
+    /// Live habits' actions, to stack a new habit onto ("after I meditate").
+    private var existingActions: [String] {
+        live.filter { $0.pausedAt == nil && $0 !== editing }.compactMap { $0.action?.trimmed.nonEmpty?.lowercased() }
+    }
+
+    /// The sentence's blanks that are still empty.
+    private var sentenceMissing: [String] {
+        var out: [String] = []
+        if editing == nil && d.action.trimmed.isEmpty { out.append(breaking ? "what you’ll do instead" : "what you’ll do") }
+        if !HabitSentence.cueFilled(d) { out.append(breaking ? "when it strikes" : "when and where") }
+        if d.title.trimmed.isEmpty { out.append("who you’ll become") }
+        return out
+    }
+
+    // MARK: - Step 2: the details
+
+    private var detailsStep: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HabitSentence(d: d, size: 22) { editingBlank = $0 }
+                    Text("Tap an underlined part to change it.").font(.ui(12)).foregroundStyle(Theme.faint)
                 }
+                .padding(.bottom, 8)
+
+                if breaking { breakSection }
+                targetSection
+                repeatSection
+                if needsTarget { checkSection }
+                fallbackSection
+                reminderSection
+                if !activeGoals.isEmpty { goalSection }
+                fineTuneSection
+                claudeRow.padding(.top, 20)
+                if editing != nil { editActions.padding(.top, 12) }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+        .background(Theme.bg)
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(editing == nil ? "Details" : "Edit habit")
+        .inlineTitle()
+        .toolbar {
+            if editing != nil { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .safeAreaInset(edge: .bottom) {
+            bottomBar(missing: missing, label: editing == nil ? (breaking ? "Start breaking this habit" : "Create habit") : "Save changes",
+                      enabled: valid, note: nil) { save() }
+        }
+    }
+
+    /// One detail section: a bold label, its controls, a rule underneath.
+    private func section<C: View>(_ title: String, trailing: String? = nil, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.ui(16, weight: .semibold)).foregroundStyle(Theme.ink)
+                Spacer()
+                if let trailing { Text(trailing).font(.ui(13)).foregroundStyle(Theme.faint) }
+            }
+            content()
+        }
+        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+    }
+
+    private var breakSection: some View {
+        section("Breaking it") {
+            Picker("", selection: $d.breakMode) {
+                Text("Quit entirely").tag("abstain")
+                Text("Taper down").tag("taper")
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            label("The trigger to remove")
+            TextField("My phone within reach in bed", text: $d.avoidTrigger, axis: .vertical).inputBox()
+            label("When the urge hits, I’ll instead…")
+            TextField("read one page of a paper book", text: $d.replacementAction, axis: .vertical).inputBox()
+        }
+    }
+
+    @ViewBuilder private var targetSection: some View {
+        if editing != nil && !needsTarget {
+            section(breaking ? "Milestone" : "Daily target") {
+                Text("This habit’s current phase has graduated. Set the next \(breaking ? "milestone" : "target") from its detail card on Today.")
+                    .font(.ui(13)).foregroundStyle(Theme.faint)
+            }
+        } else {
+            section(breaking ? (taper ? "Daily cap" : "Milestone") : "Daily target") {
+                TextField(breaking ? (taper ? "≤2 a day" : "Stay scroll-free after 10pm") : "Walk 15 mins", text: $d.targetText, axis: .vertical)
+                    .inputBox()
                 if taper {
                     Stepper("Daily limit: \(d.dailyLimit)", value: $d.dailyLimit, in: 0...1000).font(.ui(14))
                 }
-                Stepper("\(d.targetCount) \(breaking ? "clean days" : "reps") before Automaticity Check", value: $d.targetCount, in: 1...1000)
-                    .font(.ui(13.5))
-                    .foregroundStyle(Theme.ink2)
-            }
-
-            if !activeGoals.isEmpty {
-                Divider()
-                // A Menu, not a menu-style Picker: the Picker's label can't be
-                // held to one line, so a long goal title spilled out of the card.
-                HStack(spacing: 12) {
-                    Text("Goal").font(.ui(13.5, weight: .medium)).foregroundStyle(Theme.ink2)
-                        .layoutPriority(1)
-                    Spacer(minLength: 0)
-                    Menu {
-                        Picker("Goal", selection: Binding(get: { d.goal?.uid ?? "" }, set: { uid in d.goal = goals.first { $0.uid == uid } })) {
-                            Text("None").tag("")
-                            ForEach(activeGoals) { Text($0.title).tag($0.uid) }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(d.goal?.title ?? "None")
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Image(systemName: "chevron.up.chevron.down").font(.ui(11, weight: .semibold))
-                        }
-                        .font(.ui(14))
-                        .foregroundStyle(Theme.ink)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Goal")
-                    .accessibilityValue(d.goal?.title ?? "None")
-                }
             }
         }
     }
 
-    // MARK: 2. When & schedule
-
-    private var whenAndScheduleCard: some View {
-        SectionCard(title: "When & how often", icon: "clock") {
-            if breaking {
-                Field("The trigger to remove") {
-                    TextField("My phone within reach in bed", text: $d.avoidTrigger, axis: .vertical)
-                }
-            }
-
-            Text(breaking ? "When does the urge usually strike?" : "When will you do it?")
-                .font(.ui(12, weight: .medium)).foregroundStyle(Theme.ink2)
-            Picker("Cue", selection: $d.cueType) {
-                Label("After a habit", systemImage: "repeat").tag("habit_stack")
-                Label("At a time", systemImage: "clock").tag("time")
-                Label("At a place", systemImage: "mappin").tag("location")
-            }
-            .pickerStyle(.segmented).labelsHidden()
-
-            VStack(alignment: .leading, spacing: 8) {
-                switch d.cueType {
-                case "time":
-                    HStack {
-                        Text("At").font(.serif(18))
-                        TimeField(text: $d.cueTime)
-                    }
-                case "location":
-                    InlineField(prefix: "When I get to", placeholder: "a specific place", text: $d.cueLocation)
-                default:
-                    InlineField(prefix: "After I", placeholder: "existing reliable routine", text: $d.anchorRoutine)
-                }
-                if breaking {
-                    InlineField(prefix: "I will instead", placeholder: "a better thing to do", text: $d.replacementAction)
-                }
-            }
-
-            Divider()
-
+    private var repeatSection: some View {
+        section("Repeat", trailing: repeatSummary) {
             Picker("How often", selection: $d.scheduleType) {
                 Text("Specific days").tag("days")
                 Text("Times per week").tag("weekly")
@@ -243,74 +243,405 @@ struct ArchitectView: View {
 
             if d.scheduleType == "days" {
                 let dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-                HStack(spacing: 2) {
+                HStack(spacing: 0) {
                     ForEach(0..<7, id: \.self) { i in
                         let on = d.days.contains(i)
-                        Button { if on { d.days.removeAll { $0 == i } } else { d.days = (d.days + [i]).sorted() } } label: {
-                            Text(["S", "M", "T", "W", "T", "F", "S"][i]).font(.ui(14, weight: .medium))
-                                .frame(width: 38, height: 38)
-                                .foregroundStyle(on ? Theme.buttonText : Theme.faint)
-                                .background(on ? Theme.button : Theme.panel, in: Circle())
-                                .frame(minWidth: 42, minHeight: 44)
-                                .contentShape(Rectangle())
+                        chip(["S", "M", "T", "W", "T", "F", "S"][i], on: on) {
+                            if on { d.days.removeAll { $0 == i } } else { d.days = (d.days + [i]).sorted() }
                         }
-                        .buttonStyle(.plain)
                         .accessibilityLabel(dayNames[i])
-                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 .sensoryFeedback(.selection, trigger: d.days)
             } else {
-                HStack(spacing: 2) {
+                HStack(spacing: 0) {
                     ForEach(1...6, id: \.self) { n in
-                        Button { d.timesPerWeek = n } label: {
-                            Text("\(n)").font(.ui(14, weight: .medium)).frame(width: 38, height: 38)
-                                .foregroundStyle(d.timesPerWeek == n ? Theme.buttonText : Theme.faint)
-                                .background(d.timesPerWeek == n ? Theme.button : Theme.panel, in: Circle())
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(n) \(n == 1 ? "time" : "times") per week")
-                        .accessibilityAddTraits(d.timesPerWeek == n ? .isSelected : [])
+                        chip("\(n)", on: d.timesPerWeek == n) { d.timesPerWeek = n }
+                            .accessibilityLabel("\(n) \(n == 1 ? "time" : "times") per week")
+                            .frame(maxWidth: .infinity)
                     }
                 }
-                Text("\(d.timesPerWeek)× a week, any days. Pressure only shows once the week runs short.")
+                .sensoryFeedback(.selection, trigger: d.timesPerWeek)
+            }
+        }
+    }
+
+    private var repeatSummary: String {
+        if d.scheduleType == "weekly" { return "\(d.timesPerWeek)× a week, any days" }
+        switch d.days.count {
+        case 0: return "Choose at least 1 day"
+        case 7: return "Every day"
+        default: return "\(d.days.count) days a week"
+        }
+    }
+
+    private var checkSection: some View {
+        section("Automaticity Check") {
+            HStack(spacing: 6) {
+                ForEach(checkOptions, id: \.self) { n in
+                    pill(n == 0 ? "Lifelong" : "\(n)", on: d.targetCount == n) { d.targetCount = n }
+                        .accessibilityLabel(n == 0 ? "Lifelong, no check" : "After \(n) \(reps)")
+                }
+            }
+            .sensoryFeedback(.selection, trigger: d.targetCount)
+            Text(d.ongoing
+                 ? "No check, no end date. For habits you keep for life — sleep on time, say."
+                 : "After \(d.targetCount) \(reps) you’ll check whether it feels automatic, then step up.")
+                .font(.ui(12)).foregroundStyle(Theme.faint)
+        }
+    }
+
+    /// The usual lengths, plus whatever this habit already has.
+    private var checkOptions: [Int] {
+        var opts = [14, 21, 30, 66]
+        if d.targetCount > 0 && !opts.contains(d.targetCount) { opts.append(d.targetCount); opts.sort() }
+        return opts + [0]
+    }
+
+    private var fallbackSection: some View {
+        section(breaking ? "2-minute resist" : "2-minute version") {
+            TextField(breaking ? "Put phone face-down and take 3 breaths" : "Put on running shoes and step outside", text: $d.failSafeAction, axis: .vertical)
+                .inputBox()
+            if !d.failSafeAction.trimmed.isEmpty && !Concreteness.failSafeIsTiny(d.failSafeAction) {
+                Text("That looks bigger than two minutes — shrink it to one tiny action.")
+                    .font(.ui(12)).foregroundStyle(Theme.amber)
+            } else {
+                Text(breaking ? "Feeling the urge and holding still counts as a clean day."
+                     : "For hard days. Showing up is the vote, and this tiny version still counts.")
                     .font(.ui(12)).foregroundStyle(Theme.faint)
             }
+        }
+    }
 
-            Divider()
-
+    private var reminderSection: some View {
+        section("Send reminder") {
             Toggle(isOn: $d.reminderEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Reminder").font(.ui(14, weight: .medium))
-                    Text("A nudge at the moment you decided to act.").font(.ui(12)).foregroundStyle(Theme.faint)
-                }
+                Text(d.reminderEnabled ? "A nudge at the moment you decided to act." : "No reminder.")
+                    .font(.ui(13)).foregroundStyle(Theme.faint)
             }
             .tint(Theme.accent)
             if d.reminderEnabled {
                 HStack {
-                    Image(systemName: "clock").foregroundStyle(Theme.faint)
-                    TimeField(text: Binding(get: { d.reminderTime.isEmpty && d.cueType == "time" ? d.cueTime : d.reminderTime }, set: { d.reminderTime = $0 }))
-                    Text(d.cueType == "time" && d.reminderTime.trimmed.isEmpty ? "Matches cue time" : "On scheduled days")
+                    TimeField(text: Binding(get: { reminderShown }, set: { d.reminderTime = $0 }))
+                    Spacer()
+                    Text(d.cueType == "time" && d.reminderTime.trimmed.isEmpty ? "At the habit time" : "On scheduled days")
                         .font(.ui(12)).foregroundStyle(Theme.faint)
                 }
             }
+        }
+    }
 
-            #if os(iOS)
-            if !breaking && HealthSync.isAvailable {
-                Divider()
-                healthLink
+    /// The reminder time the picker shows — and, on save, the one that's kept.
+    private var reminderShown: String {
+        d.reminderTime.trimmed.nonEmpty ?? (d.cueType == "time" ? d.cueTime.trimmed.nonEmpty : nil) ?? Self.defaultReminder
+    }
+    private static let defaultReminder = "08:00"
+
+    private var goalSection: some View {
+        // A Menu, not a menu-style Picker: the Picker's label can't be held to
+        // one line, so a long goal title spilled out.
+        HStack(spacing: 12) {
+            Text("Goal").font(.ui(16, weight: .semibold)).foregroundStyle(Theme.ink).layoutPriority(1)
+            Spacer(minLength: 0)
+            Menu {
+                Picker("Goal", selection: Binding(get: { d.goal?.uid ?? "" }, set: { uid in d.goal = goals.first { $0.uid == uid } })) {
+                    Text("None").tag("")
+                    ForEach(activeGoals) { Text($0.title).tag($0.uid) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 4) {
+                    Text(d.goal?.title ?? "None").lineLimit(1).truncationMode(.tail)
+                    Image(systemName: "chevron.up.chevron.down").font(.ui(11, weight: .semibold))
+                }
+                .font(.ui(14))
+                .foregroundStyle(Theme.ink2)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            #endif
+            .accessibilityLabel("Goal")
+            .accessibilityValue(d.goal?.title ?? "None")
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(.ui(13, weight: .medium)).foregroundStyle(Theme.ink2)
+    }
+
+    // MARK: Bottom bar
+
+    /// What still blocks saving, in plain words — so a greyed button explains itself.
+    private var missing: [String] {
+        var out = sentenceMissing
+        if breaking && d.avoidTrigger.trimmed.isEmpty { out.append("the trigger to remove") }
+        if needsTarget && d.targetText.trimmed.isEmpty { out.append(breaking ? (taper ? "a daily cap" : "a milestone") : "a daily target") }
+        if d.failSafeAction.trimmed.isEmpty { out.append(breaking ? "a 2-minute resist" : "a 2-minute version") }
+        if d.scheduleType == "days" && d.days.isEmpty { out.append("at least one day") }
+        if !d.ongoing && d.extraPhases.contains(where: { $0.targetText.trimmed.isEmpty }) { out.append("a target for every later step") }
+        return out
+    }
+
+    private func bottomBar(missing: [String], label: String, enabled: Bool, note: String?, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 6) {
+            if let note {
+                Text(note).font(.ui(12)).foregroundStyle(Theme.amber).frame(maxWidth: .infinity, alignment: .leading)
+            } else if !enabled && !missing.isEmpty {
+                Text("Still needed: " + ListFormatter.localizedString(byJoining: missing))
+                    .font(.ui(12)).foregroundStyle(Theme.faint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button(label, action: action)
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    // MARK: Chips
+
+    private func chip(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.ui(14, weight: .medium))
+                .frame(width: 40, height: 40)
+                .foregroundStyle(on ? Theme.buttonText : Theme.ink2)
+                .background(on ? Theme.button : Theme.panel, in: Circle())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func pill(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.ui(14, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 38)
+                .foregroundStyle(on ? Theme.buttonText : Theme.ink2)
+                .background(on ? Theme.button : Theme.panel, in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    // MARK: Claude hand-off
+
+    private var claudeRow: some View {
+        Button { handOff = makeHandOff() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.up.forward.app").font(.ui(16)).foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Design it with Claude").font(.ui(15, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Text("Copies a prompt with everything here. Paste Claude’s reply back to fill it in.")
+                        .font(.ui(12)).foregroundStyle(Theme.faint)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.ui(12, weight: .semibold)).foregroundStyle(Theme.faint)
+            }
+            .padding(16)
+            .card()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func makeHandOff() -> HandOff {
+        let others = live.filter { $0.pausedAt == nil && $0 !== editing }.map { ($0.action?.nonEmpty ?? $0.title) }
+        let body = Prompts.habitDesignBody(d, goalTitle: d.goal?.title, personalContext: profiles.first?.personalContext,
+                                           assessment: profiles.first?.assessment, otherHabits: others)
+        return HandOff(title: "Design it with Claude", prompt: HandOff.compose(system: Prompts.habitDesignSystem(kind: d.kind), body: body),
+                       pasteLabel: "Paste Claude’s JSON reply")
+    }
+
+    private func applyPasted(_ text: String) {
+        guard let pasted = PastedHabitDesign.parse(text) else {
+            toasts.error("That didn’t look like the habit JSON — copy Claude’s whole reply.")
+            return
+        }
+        let before = Set(d.extraPhases.compactMap(\.uid))
+        pasted.apply(to: &d)
+        removedPhaseUids += before.subtracting(d.extraPhases.compactMap(\.uid))
+        toasts.show("Filled in from Claude — review before saving.", icon: "sparkles")
+    }
+
+    // MARK: Fine-tune (optional depth)
+
+    private var fineTuneCount: Int {
+        var n = 0
+        if !d.whyText.trimmed.isEmpty { n += 1 }
+        if !d.definitionOfDone.trimmed.isEmpty { n += 1 }
+        if !d.temptationBundle.trimmed.isEmpty { n += 1 }
+        if !d.celebration.trimmed.isEmpty { n += 1 }
+        if breaking && !d.frictionDevice.trimmed.isEmpty { n += 1 }
+        if d.checkStyle == "yesno" { n += 1 }
+        if !d.ongoing && !d.extraPhases.isEmpty { n += 1 }
+        if !d.setbacks.isEmpty { n += 1 }
+        if !d.healthMetric.isEmpty { n += 1 }
+        return n
+    }
+
+    private var fineTuneSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showFineTune.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("Fine-tune").font(.ui(16, weight: .semibold)).foregroundStyle(Theme.ink)
+                            if fineTuneCount > 0 {
+                                Text("\(fineTuneCount) set")
+                                    .font(.ui(11, weight: .semibold))
+                                    .foregroundStyle(Theme.accent)
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(Theme.accentSoft, in: Capsule())
+                            }
+                        }
+                        Text("Optional — why, finish line, check-in style, later steps, setback plans\(breaking ? "" : ", Apple Health")")
+                            .font(.ui(12)).foregroundStyle(Theme.faint)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer()
+                    Image(systemName: showFineTune ? "chevron.up" : "chevron.down")
+                        .font(.ui(12, weight: .semibold)).foregroundStyle(Theme.faint)
+                }
+                .padding(.vertical, 18)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+
+            if showFineTune {
+                section(breaking ? "Your why" : "Your why") {
+                    TextField(breaking ? "What life are you voting for by quitting?" : "Why does this matter?", text: $d.whyText, axis: .vertical)
+                        .lineLimit(2...).inputBox()
+                }
+                if needsTarget {
+                    section(breaking ? "What counts as a clean day" : "Done when…") {
+                        TextField(breaking ? "No scrolling in bed after 10pm" : "Both shoes on and 15 mins logged", text: $d.definitionOfDone, axis: .vertical)
+                            .inputBox()
+                    }
+                }
+                section(breaking ? "The real cost" : "Temptation bundle") {
+                    TextField(breaking ? "steals the calm sleep I actually want" : "only while listening to my favourite podcast", text: $d.temptationBundle, axis: .vertical)
+                        .inputBox()
+                }
+                section(breaking ? "Accountability if I slip" : "Celebration") {
+                    TextField(breaking ? "text my partner that I caved" : "fist-pump and say “that’s like me”", text: $d.celebration, axis: .vertical)
+                        .inputBox()
+                }
+                if breaking {
+                    section("Friction — what makes it harder") {
+                        TextField("phone charges in the kitchen overnight", text: $d.frictionDevice, axis: .vertical).inputBox()
+                    }
+                }
+                if !taper {
+                    section("How you’ll check in each day") {
+                        Picker("Check style", selection: $d.checkStyle) {
+                            Text("Tap to log").tag("hold")
+                            Text("Yes-or-no question").tag("yesno")
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        if d.checkStyle == "yesno" {
+                            TextField("Did I sleep 8 hours last night?", text: $d.checkQuestion).inputBox()
+                        }
+                    }
+                }
+                if needsTarget && !d.ongoing { laterSteps }
+                setbackPlans
+                #if os(iOS)
+                if !breaking && HealthSync.isAvailable {
+                    section("Apple Health backup") { healthLink }
+                }
+                #endif
+            }
+        }
+    }
+
+    private var laterSteps: some View {
+        section(breaking ? "Later milestones" : "Later steps") {
+            ForEach($d.extraPhases) { $step in
+                let i = d.extraPhases.firstIndex { $0.id == step.id } ?? 0
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Label("Step \(i + 2) — unlocks after the check", systemImage: "lock")
+                            .font(.ui(14, weight: .semibold))
+                        Spacer()
+                        Button(role: .destructive) {
+                            if let uid = step.uid { removedPhaseUids.append(uid) }
+                            d.extraPhases.removeAll { $0.id == step.id }
+                        } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
+                        .foregroundStyle(Theme.faint)
+                        .accessibilityLabel("Remove step \(i + 2)")
+                    }
+                    Field(breaking ? (taper ? "Daily cap" : "Milestone") : "Daily target") {
+                        TextField("Walk 25 mins", text: $step.targetText, axis: .vertical)
+                    }
+                    if taper {
+                        Stepper("Daily limit: \(step.dailyLimit)", value: $step.dailyLimit, in: 0...1000).font(.ui(14))
+                    }
+                    Field("Done when… (optional)") {
+                        TextField("Back inside after 25 mins", text: $step.definitionOfDone, axis: .vertical)
+                    }
+                    Stepper("Check after \(step.targetCount) \(reps)", value: $step.targetCount, in: 1...365)
+                        .font(.ui(13.5))
+                }
+                .padding(12)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+            }
+            if d.extraPhases.count < 4 {
+                Button { d.extraPhases.append(LadderStep()) } label: {
+                    Label("Add a later step", systemImage: "plus").font(.ui(14, weight: .medium)).frame(maxWidth: .infinity, minHeight: 44)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                }
+                .foregroundStyle(Theme.ink2)
+            }
+            Text("Each step goes live once the one before passes its Automaticity Check.")
+                .font(.ui(12)).foregroundStyle(Theme.faint)
+        }
+    }
+
+    private var setbackPlans: some View {
+        section("Setback plans") {
+            Text("When you miss a day, your if–then plan shows up in the habit’s detail.")
+                .font(.ui(12)).foregroundStyle(Theme.faint)
+            ForEach(d.setbacks.indices, id: \.self) { i in
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        InlineField(prefix: "If", placeholder: "the day gets away from me", text: $d.setbacks[i].obstacle)
+                        InlineField(prefix: "then I will", placeholder: "do the 2-minute version before bed", text: $d.setbacks[i].plan)
+                    }
+                    Button(role: .destructive) { d.setbacks.remove(at: i) } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
+                        .foregroundStyle(Theme.faint)
+                        .accessibilityLabel("Remove setback plan")
+                }
+                .padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+            }
+            if d.setbacks.count < 3 {
+                Button { d.setbacks.append(SetbackPlan(obstacle: "", plan: "")) } label: {
+                    Label(d.setbacks.isEmpty ? "Add an if–then plan" : "Add another plan", systemImage: "plus")
+                        .font(.ui(14, weight: .medium)).frame(maxWidth: .infinity, minHeight: 44)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                }
+                .foregroundStyle(Theme.ink2)
+            }
         }
     }
 
     #if os(iOS)
-    /// Link the habit to something Apple Health records, so it ticks itself.
+    /// Link the habit to something Apple Health records. You tick today
+    /// yourself; Health fills in past days you forgot to log.
     private var healthLink: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Auto-tick from Apple Health").font(.ui(12, weight: .medium)).foregroundStyle(Theme.ink2)
             Picker("Apple Health", selection: Binding(get: { d.healthMetric }, set: { new in
                 d.healthMetric = new
                 d.healthWorkoutType = ""
@@ -318,7 +649,7 @@ struct ArchitectView: View {
                 d.healthThreshold = m.defaultThreshold
                 Task { try? await HealthSync.requestAccess() }
             })) {
-                Text("Off — I’ll log it myself").tag("")
+                Text("Off").tag("")
                 ForEach(HealthMetric.allCases) { Label($0.label, systemImage: $0.icon).tag($0.rawValue) }
             }
             .pickerStyle(.menu)
@@ -335,194 +666,14 @@ struct ArchitectView: View {
                         Text(m.format(d.healthThreshold)).font(.ui(14, weight: .medium))
                     }
                 }
-                Text("\(m.rule(d.healthThreshold, workoutType: d.healthWorkoutType.nonEmpty)). If Health has nothing, the day stays open for you to log.")
+                Text("\(m.rule(d.healthThreshold, workoutType: d.healthWorkoutType.nonEmpty)). You tick today; Health fills in past days you forgot.")
                     .font(.ui(12)).foregroundStyle(Theme.faint)
+            } else {
+                Text("Let Apple Health fill in days you forgot to log.").font(.ui(12)).foregroundStyle(Theme.faint)
             }
         }
     }
     #endif
-
-    // MARK: 3. 2-minute fallback
-
-    private var fallbackCard: some View {
-        SectionCard(title: breaking ? "2-minute resist" : "2-minute fail-safe", icon: "shield") {
-            Field(breaking ? "When the urge hits, my tiny resist is…" : "On hard days, my 2-minute version is…") {
-                TextField(breaking ? "Put phone face-down and take 3 breaths" : "Put on running shoes and step outside", text: $d.failSafeAction, axis: .vertical)
-            }
-            Text(breaking ? "Feeling the urge and holding still counts as a clean day."
-                 : "Showing up is the vote. This tiny version never scales away.")
-                .font(.ui(12)).foregroundStyle(Theme.faint)
-            if !d.failSafeAction.trimmed.isEmpty && !Concreteness.failSafeIsTiny(d.failSafeAction) {
-                Text("That looks bigger than two minutes — shrink it to one tiny gateway action.")
-                    .font(.ui(12)).foregroundStyle(Theme.amber)
-            }
-        }
-    }
-
-    // MARK: 4. Fine-tune (optional depth)
-
-    private var fineTuneCount: Int {
-        var n = 0
-        if !d.whyText.trimmed.isEmpty { n += 1 }
-        if !d.definitionOfDone.trimmed.isEmpty { n += 1 }
-        if !d.temptationBundle.trimmed.isEmpty { n += 1 }
-        if !d.celebration.trimmed.isEmpty { n += 1 }
-        if d.checkStyle == "yesno" { n += 1 }
-        if !d.extraPhases.isEmpty { n += 1 }
-        if !d.setbacks.isEmpty { n += 1 }
-        return n
-    }
-
-    private var fineTuneSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showFineTune.toggle() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "slider.horizontal.3").font(.ui(13)).foregroundStyle(Theme.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text("Fine-tune").font(.ui(15, weight: .semibold)).foregroundStyle(Theme.ink)
-                            if fineTuneCount > 0 {
-                                Text("\(fineTuneCount) set")
-                                    .font(.ui(11, weight: .semibold))
-                                    .foregroundStyle(Theme.accent)
-                                    .padding(.horizontal, 7).padding(.vertical, 2)
-                                    .background(Theme.accentSoft, in: Capsule())
-                            }
-                        }
-                        Text("Why, finish line, check style, celebration, phase ladder, setback plans")
-                            .font(.ui(12)).foregroundStyle(Theme.faint)
-                    }
-                    Spacer()
-                    Image(systemName: showFineTune ? "chevron.up" : "chevron.down")
-                        .font(.ui(12, weight: .semibold)).foregroundStyle(Theme.faint)
-                }
-                .padding(16)
-                .card()
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if showFineTune {
-                SectionCard(title: "Meaning & finish line", icon: "sparkles") {
-                    Field("Your why (optional)") {
-                        TextField(breaking ? "What life are you voting for by quitting?" : "Why does this matter?", text: $d.whyText, axis: .vertical)
-                            .lineLimit(2...)
-                    }
-                    if needsTarget {
-                        Field(breaking ? "What counts as a clean day (optional)" : "Done when… (optional)") {
-                            TextField(breaking ? "No scrolling in bed after 10pm" : "Both shoes on and 15 mins logged", text: $d.definitionOfDone, axis: .vertical)
-                        }
-                    }
-                    Field(breaking ? "The real cost (optional)" : "Temptation bundle — only while… (optional)") {
-                        TextField(breaking ? "steals the calm sleep I actually want" : "listening to my favourite podcast", text: $d.temptationBundle, axis: .vertical)
-                    }
-                    Field(breaking ? "Accountability if I slip (optional)" : "Celebration (optional)") {
-                        TextField(breaking ? "text my partner that I caved" : "fist-pump and say “that’s like me”", text: $d.celebration, axis: .vertical)
-                    }
-                    if !taper {
-                        Divider()
-                        Text("How you’ll check in each day").font(.ui(12, weight: .medium)).foregroundStyle(Theme.ink2)
-                        Picker("Check style", selection: $d.checkStyle) {
-                            Text("Tap to log").tag("hold")
-                            Text("Yes-or-no question").tag("yesno")
-                        }
-                        .pickerStyle(.segmented).labelsHidden()
-                        if d.checkStyle == "yesno" {
-                            Field("The question to ask") { TextField("Did I sleep 8 hours last night?", text: $d.checkQuestion) }
-                        }
-                    }
-                }
-
-                if needsTarget {
-                    SectionCard(title: breaking ? "Upcoming milestones" : "Phase ladder", icon: "stairs") {
-                        ForEach($d.extraPhases) { $step in
-                            let i = d.extraPhases.firstIndex { $0.id == step.id } ?? 0
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Label(editing != nil ? "Upcoming milestone \(i + 1)" : "Phase \(i + 2) — locked", systemImage: "lock")
-                                        .font(.ui(14, weight: .semibold))
-                                    Spacer()
-                                    Button(role: .destructive) {
-                                        if let uid = step.uid { removedPhaseUids.append(uid) }
-                                        d.extraPhases.removeAll { $0.id == step.id }
-                                    } label: { Image(systemName: "trash") }
-                                    .foregroundStyle(Theme.faint)
-                                    .accessibilityLabel("Remove upcoming step")
-                                }
-                                Field(breaking ? (taper ? "Daily cap (in words)" : "Milestone") : "Daily target") {
-                                    TextField("Walk 25 mins on the treadmill", text: $step.targetText, axis: .vertical)
-                                }
-                                if taper {
-                                    Stepper("Daily limit: \(step.dailyLimit)", value: $step.dailyLimit, in: 0...1000).font(.ui(14))
-                                }
-                                Field("Done when… (optional)") {
-                                    TextField("Back inside after 25 mins", text: $step.definitionOfDone, axis: .vertical)
-                                }
-                                Stepper("\(step.targetCount) \(breaking ? "clean days" : "reps") before check", value: $step.targetCount, in: 1...1000)
-                                    .font(.ui(13.5))
-                            }
-                            .padding(12)
-                            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
-                        }
-                        if d.extraPhases.count < 5 {
-                            Button { d.extraPhases.append(LadderStep()) } label: {
-                                Label("Add the next step", systemImage: "plus").font(.ui(14, weight: .medium)).frame(maxWidth: .infinity, minHeight: 42)
-                                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-                            }
-                            .foregroundStyle(Theme.ink2)
-                        }
-                        Text("Each step unlocks automatically when the previous phase passes its Automaticity Check.")
-                            .font(.ui(12)).foregroundStyle(Theme.faint)
-                    }
-                }
-
-                SectionCard(title: "Setback plans", icon: "arrow.uturn.backward") {
-                    Text("When you miss a day, your if–then plan shows up inside the habit detail.")
-                        .font(.ui(12)).foregroundStyle(Theme.faint)
-                    ForEach(d.setbacks.indices, id: \.self) { i in
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                InlineField(prefix: "If", placeholder: "the day gets away from me", text: $d.setbacks[i].obstacle)
-                                InlineField(prefix: "then I will", placeholder: "do the 2-minute version before bed", text: $d.setbacks[i].plan)
-                            }
-                            Button(role: .destructive) { d.setbacks.remove(at: i) } label: { Image(systemName: "trash") }
-                                .foregroundStyle(Theme.faint)
-                                .accessibilityLabel("Remove setback plan")
-                        }
-                        .padding(12).background(Theme.bg, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    if d.setbacks.count < 3 {
-                        Button { d.setbacks.append(SetbackPlan(obstacle: "", plan: "")) } label: {
-                            Label(d.setbacks.isEmpty ? "Add an if–then plan" : "Add another plan", systemImage: "plus")
-                                .font(.ui(14, weight: .medium)).frame(maxWidth: .infinity, minHeight: 42)
-                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-                        }
-                        .foregroundStyle(Theme.ink2)
-                    }
-                }
-            }
-        }
-    }
-
-    /// Only the checks still fuzzy — disappears once the habit is concrete.
-    @ViewBuilder private var hints: some View {
-        let failing = Concreteness.checks(d, needsTarget: needsTarget)
-            .filter { !$0.passed && $0.key != "friction" }
-        if !failing.isEmpty {
-            SectionCard(title: "Ways to sharpen it", icon: "leaf") {
-                ForEach(failing, id: \.key) { c in
-                    HStack(alignment: .top, spacing: 8) {
-                        Circle().fill(Theme.accent.opacity(0.5)).frame(width: 6, height: 6).padding(.top, 7)
-                        (Text(c.label + ". ").fontWeight(.medium).foregroundStyle(Theme.ink) + Text(c.hint).foregroundStyle(Theme.ink2)).font(.ui(13.5))
-                    }
-                }
-                Text("Nudges, not gates — you can save whenever you’re ready.").font(.ui(12)).foregroundStyle(Theme.faint)
-            }
-        }
-    }
 
     private var editActions: some View {
         HStack {
@@ -536,9 +687,10 @@ struct ArchitectView: View {
                 } catch { toasts.error("Could not update this habit") }
             } label: {
                 Label(editing?.pausedAt != nil ? "Resume habit" : "Pause habit", systemImage: editing?.pausedAt != nil ? "play.circle" : "pause.circle")
+                    .frame(minHeight: 44)
             }
             Spacer()
-            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete habit", systemImage: "trash") }
+            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete habit", systemImage: "trash").frame(minHeight: 44) }
         }
         .font(.ui(14))
         .foregroundStyle(Theme.ink2)
@@ -557,26 +709,29 @@ struct ArchitectView: View {
         }
     }
 
-    /// The blueprint interview hands back a whole draft — drop it into the form.
-    private func applyBlueprint(_ b: HabitDraft) {
-        let keepGoal = d.goal
-        d = b
-        if d.goal == nil { d.goal = keepGoal }
-        toasts.show("Draft ready — review and tweak before saving.", icon: "sparkles")
-    }
-
     private func save() {
         guard valid else { return }
+        var out = d
+        // The reminder picker always shows a time; keep the one it shows.
+        if out.reminderEnabled && out.reminderTime.trimmed.isEmpty && !(out.cueType == "time" && !out.cueTime.trimmed.isEmpty) {
+            out.reminderTime = reminderShown
+        }
+        var removed = removedPhaseUids
+        // A lifelong habit has no later steps — they'd never unlock.
+        if out.ongoing {
+            removed += out.extraPhases.compactMap(\.uid)
+            out.extraPhases = []
+        }
         do {
             if let h = editing {
-                try HabitDesign.update(h, with: d, removedPhaseUids: removedPhaseUids, ctx: ctx)
+                try HabitDesign.update(h, with: out, removedPhaseUids: removed, ctx: ctx)
                 toasts.show("Habit updated.")
             } else {
-                try HabitDesign.create(d, ctx: ctx)
+                try HabitDesign.create(out, ctx: ctx)
                 toasts.show("Habit created. Time to vote.", icon: "checkmark.circle.fill")
             }
             #if os(iOS)
-            if !d.healthMetric.isEmpty { Task { await HealthHabits.run(ctx) } }
+            if !out.healthMetric.isEmpty { Task { await HealthHabits.run(ctx) } }
             #endif
             dismiss()
         } catch {
@@ -593,12 +748,390 @@ struct ArchitectView: View {
     }
 }
 
-/// Where the AI blueprint interview plugs in (the AI layer registers it).
-enum BlueprintSlot {
-    @MainActor static var factory: ((String, Goal?, String?, @escaping (HabitDraft) -> Void) -> AnyView)?
+// MARK: - The habit sentence
 
-    @MainActor static func make(kind: String, goal: Goal?, seed: String?, apply: @escaping (HabitDraft) -> Void) -> AnyView? {
-        factory?(kind, goal, seed, apply)
+/// "I will [action], [when/where] so that I can become [who]." Each blank is
+/// a link; tapping it opens that blank's editor.
+struct HabitSentence: View {
+    let d: HabitDraft
+    let size: CGFloat
+    /// The blank being edited, if any — shown highlighted.
+    var active: SentenceBlank? = nil
+    let onTap: (SentenceBlank) -> Void
+
+    var body: some View {
+        Text(attributed)
+            .font(.serif(size))
+            .foregroundStyle(Theme.faint)
+            .tint(Theme.ink)
+            .lineSpacing(size * 0.12)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.openURL, OpenURLAction { url in
+                if let b = SentenceBlank(rawValue: url.host() ?? "") { onTap(b) }
+                return .handled
+            })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(plain)
+            .accessibilityActions {
+                Button(d.breaking ? "Edit what you’ll do instead" : "Edit what you’ll do") { onTap(.action) }
+                Button("Edit when and where") { onTap(.cue) }
+                Button("Edit who you’ll become") { onTap(.identity) }
+            }
+    }
+
+    private var parts: (action: String?, cue: String?, identity: String?) {
+        (d.action.trimmed.nonEmpty, Self.cueText(d), Self.identityText(d.title))
+    }
+
+    private var placeholders: (String, String, String) {
+        d.breaking
+            ? ("what you’ll do instead", "when the urge strikes", "who you’ll be without it")
+            : ("habit", "time / place", "type of person you want to be")
+    }
+
+    private var attributed: AttributedString {
+        let (pa, pc, pi) = placeholders
+        var s = AttributedString("I will ")
+        s += blank(.action, parts.action, pa)
+        s += AttributedString(", ")
+        s += blank(.cue, parts.cue, pc)
+        s += AttributedString(" so that I can become ")
+        s += blank(.identity, parts.identity, pi)
+        return s
+    }
+
+    private var plain: String {
+        let (pa, pc, pi) = placeholders
+        return "I will \(parts.action ?? pa), \(parts.cue ?? pc) so that I can become \(parts.identity ?? pi)"
+    }
+
+    private func blank(_ b: SentenceBlank, _ value: String?, _ placeholder: String) -> AttributedString {
+        var a = AttributedString(value.map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? placeholder)
+        a.link = URL(string: "onepercent-blank://\(b.rawValue)")
+        a.underlineStyle = Text.LineStyle(pattern: value == nil ? .dot : .solid, color: Theme.accent)
+        if value == nil { a.font = .serif(size, italic: true) }
+        if b == active { a.backgroundColor = Theme.accentSoft }
+        return a
+    }
+
+    /// "after I pour my coffee", "at 7:00 AM", "when I get to the gym".
+    static func cueText(_ d: HabitDraft) -> String? {
+        switch d.cueType {
+        case "time":
+            guard let m = LocalDate.parseHHMM(d.cueTime),
+                  let date = Calendar.current.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: Date()) else { return nil }
+            return "at " + date.formatted(date: .omitted, time: .shortened)
+        case "location":
+            return d.cueLocation.trimmed.nonEmpty.map { "when I get to \($0)" }
+        default:
+            return d.anchorRoutine.trimmed.nonEmpty.map { "after I \($0)" }
+        }
+    }
+
+    static func cueFilled(_ d: HabitDraft) -> Bool { cueText(d) != nil }
+
+    /// Older habits were named "I am someone who…"; read them as "someone who…".
+    static func identityText(_ title: String) -> String? {
+        var t = title.trimmed
+        for o in ["I am ", "I’m ", "I'm "] where t.hasPrefix(o) { t = String(t.dropFirst(o.count)); break }
+        if t.hasSuffix(".") { t.removeLast() }
+        return t.nonEmpty
+    }
+}
+
+/// Walks through the sentence's blanks one at a time: the sentence live at the
+/// top, a question, suggestions to tap, and an input pinned above the keyboard
+/// with back / next arrows.
+struct BlankEditor: View {
+    let start: SentenceBlank
+    @Binding var d: HabitDraft
+    /// The user's other habits, offered as anchors to stack onto.
+    var existingActions: [String] = []
+    /// Called when the last blank is done (not when the sheet is swiped away).
+    var onFinish: () -> Void = {}
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var step: SentenceBlank = .action
+    @State private var showHelp = false
+
+    private var breaking: Bool { d.breaking }
+    private static let order: [SentenceBlank] = [.action, .cue, .identity]
+    private var index: Int { Self.order.firstIndex(of: step) ?? 0 }
+    private var isLast: Bool { index == Self.order.count - 1 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Eyebrow(eyebrow, color: Theme.ink2)
+                Text("\(index + 1) of 3").font(.ui(12)).foregroundStyle(Theme.faint)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.down").font(.ui(15, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .background(Theme.panel, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+            }
+            .padding(.horizontal, 20).padding(.top, 16)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HabitSentence(d: d, size: 26, active: step) { go(to: $0) }
+                        .padding(.top, 8)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(question).font(.ui(17, weight: .semibold)).foregroundStyle(Theme.ink)
+                            Spacer()
+                            Button { withAnimation { showHelp.toggle() } } label: {
+                                Image(systemName: showHelp ? "questionmark.circle.fill" : "questionmark.circle")
+                                    .font(.ui(18)).foregroundStyle(Theme.ink2).frame(width: 44, height: 32)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(showHelp ? "Hide tip" : "Why this matters")
+                        }
+                        if showHelp {
+                            Text(help).font(.ui(14)).foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.bottom, 4)
+                    .overlay(alignment: .bottom) { Theme.line.frame(height: 1).offset(y: 10) }
+
+                    if step == .cue {
+                        Picker("Cue", selection: $d.cueType) {
+                            Text("After a habit").tag("habit_stack")
+                            Text("At a time").tag("time")
+                            Text("At a place").tag("location")
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        .padding(.top, 6)
+                    }
+
+                    Text("Pick one or type your own").font(.ui(14, weight: .medium)).foregroundStyle(Theme.faint)
+                        .padding(.top, step == .cue ? 0 : 6)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(suggestions, id: \.self) { s in
+                            let on = isCurrent(s)
+                            Button { pick(s) } label: {
+                                Text(chipLabel(s)).font(.ui(16))
+                                    .foregroundStyle(on ? Theme.buttonText : Theme.ink)
+                                    .padding(.horizontal, 18).padding(.vertical, 12)
+                                    .background(on ? Theme.button : Theme.card, in: Capsule())
+                                    .overlay(Capsule().stroke(Theme.line, lineWidth: on ? 0 : 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollDismissesKeyboard(.never)
+        }
+        .background(Theme.bg)
+        .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
+        .sensoryFeedback(.selection, trigger: step)
+        .onAppear {
+            step = start
+            focusIfTyping()
+        }
+        .onChange(of: d.cueType) { _, _ in focusIfTyping() }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.hidden)
+    }
+
+    // MARK: Input bar
+
+    private var inputBar: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [Theme.accent.opacity(0.9), Theme.accent.opacity(0.35)], startPoint: .leading, endPoint: .trailing)
+                .frame(height: 2)
+            HStack(spacing: 10) {
+                input
+                Spacer(minLength: 4)
+                if index > 0 {
+                    arrow("chevron.left", label: "Previous") { go(to: Self.order[index - 1]) }
+                }
+                arrow(isLast ? "checkmark" : "chevron.right", label: isLast ? "Done" : "Next") { advance() }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+        }
+        .background(Theme.card)
+    }
+
+    @ViewBuilder private var input: some View {
+        switch step {
+        case .action:
+            field(breaking ? "what you’ll do instead" : "your habit", $d.action, prefix: nil)
+        case .identity:
+            field(breaking ? "who you’ll be" : "who you’re becoming", $d.title, prefix: nil)
+        case .cue:
+            switch d.cueType {
+            case "time":
+                HStack(spacing: 8) {
+                    Text("at").font(.serif(20)).foregroundStyle(Theme.faint)
+                    TimeField(text: $d.cueTime, fillOnAppear: true)
+                }
+            case "location":
+                field("a specific place", $d.cueLocation, prefix: "when I get to")
+            default:
+                field("a daily routine", $d.anchorRoutine, prefix: "after I")
+            }
+        }
+    }
+
+    private func field(_ placeholder: String, _ text: Binding<String>, prefix: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let prefix { Text(prefix).font(.serif(20)).foregroundStyle(Theme.faint).fixedSize() }
+            TextField(placeholder, text: text)
+                .font(.serif(20))
+                .foregroundStyle(Theme.ink)
+                .focused($focused)
+                .submitLabel(isLast ? .done : .next)
+                .onSubmit { advance() }
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+        }
+    }
+
+    private func arrow(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.ui(17, weight: .semibold))
+                .foregroundStyle(Theme.buttonText)
+                .frame(width: 48, height: 48)
+                .background(Theme.button, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: Moving between blanks
+
+    private func go(to blank: SentenceBlank) {
+        withAnimation(.easeInOut(duration: 0.2)) { step = blank; showHelp = false }
+        focusIfTyping()
+    }
+
+    private func advance() {
+        if isLast {
+            onFinish()
+            dismiss()
+        } else {
+            go(to: Self.order[index + 1])
+        }
+    }
+
+    private func focusIfTyping() {
+        focused = !(step == .cue && d.cueType == "time")
+    }
+
+    // MARK: Suggestions
+
+    private func pick(_ s: String) {
+        switch step {
+        case .action: d.action = s
+        case .identity: d.title = s
+        case .cue:
+            switch d.cueType {
+            case "time": d.cueTime = s
+            case "location": d.cueLocation = s
+            default: d.anchorRoutine = s
+            }
+        }
+    }
+
+    private func isCurrent(_ s: String) -> Bool {
+        let current: String = switch step {
+        case .action: d.action
+        case .identity: d.title
+        case .cue: d.cueType == "time" ? d.cueTime : d.cueType == "location" ? d.cueLocation : d.anchorRoutine
+        }
+        return current.trimmed.caseInsensitiveCompare(s) == .orderedSame
+    }
+
+    /// Times are stored as HH:MM but shown as "7:00 AM".
+    private func chipLabel(_ s: String) -> String {
+        guard step == .cue, d.cueType == "time", let m = LocalDate.parseHHMM(s),
+              let date = Calendar.current.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: Date()) else { return s }
+        return date.formatted(date: .omitted, time: .shortened)
+    }
+
+    private var suggestions: [String] {
+        switch step {
+        case .action:
+            return breaking
+                ? ["skip the scroll", "leave my phone in another room", "drink a glass of water instead", "take three slow breaths", "go for a short walk"]
+                : ["go for a walk", "meditate", "read", "stretch", "journal", "practise guitar", "lift weights"]
+        case .identity:
+            return breaking
+                ? ["someone who sleeps screen-free", "someone in charge of my phone", "a non-smoker", "someone who eats mindfully", "someone who stays calm under pressure"]
+                : ["an active person", "a reader", "a mindful person", "a writer", "someone who sleeps well", "someone who is wise with money", "a dedicated musician"]
+        case .cue:
+            switch d.cueType {
+            case "time":
+                return ["06:30", "07:00", "12:30", "18:00", "21:30"]
+            case "location":
+                return breaking ? ["my bed", "the couch", "the kitchen", "my desk"] : ["the gym", "my desk", "the kitchen", "the park", "the train"]
+            default:
+                let base = breaking
+                    ? ["get into bed", "sit on the couch after dinner", "open my laptop", "pick up my phone"]
+                    : ["pour my morning coffee", "brush my teeth", "get home from work", "finish lunch", "sit down at my desk", "get into bed"]
+                // Stack onto habits already running — the strongest anchor there is.
+                let stacked = existingActions.filter { a in !base.contains(a) && a != d.action.trimmed.lowercased() }
+                return Array((stacked + base).prefix(8))
+            }
+        }
+    }
+
+    // MARK: Copy
+
+    private var eyebrow: String {
+        switch step {
+        case .action: breaking ? "What you’ll do instead" : "Define the habit"
+        case .cue: "Get specific"
+        case .identity: "Ground it in an identity"
+        }
+    }
+
+    private var question: String {
+        switch step {
+        case .action: breaking ? "What will you do instead? Keep it small." : "What’s the habit? Keep it small and specific."
+        case .cue: breaking ? "When does the urge usually strike?" : "When will you do it?"
+        case .identity: breaking ? "Who will you be without it?" : "Who does this habit make you?"
+        }
+    }
+
+    private var help: String {
+        switch step {
+        case .action:
+            breaking
+                ? "Fighting an urge with willpower alone rarely lasts. Give it somewhere to go: a small, specific thing you’ll do in its place."
+                : "Name a clear action you could picture yourself doing. The amount (15 mins, 10 pages) goes in the details, so keep this to the verb."
+        case .cue:
+            breaking
+                ? "Most bad habits run off the same few cues. Name the moment, and you can plan for it or set a reminder just before."
+                : "People who decide when and where they’ll act follow through far more often. Stacking onto something you already do every day is the most reliable cue of all."
+        case .identity:
+            "Every time you show up, you cast a vote for the kind of person you are. The aim isn’t to finish one run, it’s to become a runner."
+        }
+    }
+}
+
+extension View {
+    /// The bordered input well the Architect's text fields sit in.
+    func inputBox() -> some View {
+        self.font(.ui(16))
+            .padding(.horizontal, 12).padding(.vertical, 11)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
     }
 }
 
@@ -666,6 +1199,8 @@ struct InlineField: View {
 /// An "HH:MM" string edited with the native time wheel.
 struct TimeField: View {
     @Binding var text: String
+    /// Write the shown time into an empty field, so what you see is what's saved.
+    var fillOnAppear = false
 
     var body: some View {
         HStack {
@@ -680,7 +1215,7 @@ struct TimeField: View {
                 }
             ), displayedComponents: .hourAndMinute)
             .labelsHidden()
-            if text.isEmpty { Text("not set").font(.ui(12)).foregroundStyle(Theme.faint) }
         }
+        .onAppear { if fillOnAppear && text.isEmpty { text = "07:00" } }
     }
 }

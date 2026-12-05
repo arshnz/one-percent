@@ -65,89 +65,137 @@ enum Prompts {
         """
     }
 
-    // MARK: Blueprint (Atomizer + interview)
+    // MARK: Habit design hand-off
 
-    static let atomizeSystem = """
-    You are the Atomizer inside a habit-building app called One Percent, built on the science of Atomic Habits (James Clear), Tiny Habits (BJ Fogg), and implementation-intentions research.
-
-    Given a rough goal and any personal context, return a single concrete, atomic habit blueprint. Concreteness is everything — remove all ambiguity.
-
-    Rules for each field:
-    - identityStatement: present tense, "I am someone who…" / "I am a person who…". Specific, not "I am healthy".
-    - why: one emotionally resonant sentence in the user's voice, personalised to their context if given.
-    - cueType: exactly one of "habit_stack", "time", "location" — pick the most reliable trigger for this goal.
-    - anchorRoutine: ONLY when cueType is "habit_stack" — a stable existing routine (e.g. "pour my morning coffee"). Empty string otherwise.
-    - cueTime: ONLY when cueType is "time" — a 24-hour HH:MM clock time. Empty string otherwise.
-    - cueLocation: ONLY when cueType is "location" — a specific place. Empty string otherwise.
-    - failSafeAction: the permanent 2-minute gateway — ONE tiny action doable in under two minutes (e.g. "put on my running shoes"). Never a full session. No "and".
-    - celebration: a small immediate reward/affirmation (e.g. 'say "that\\'s like me"').
-    - phases: a ladder of 2–4 steps, tiny → target. Each step: targetText (MUST include a number + unit, e.g. "Walk 15 mins"), definitionOfDone (the exact, unambiguous finish line), targetCount (reps before the automaticity check, typically 14–30, rising slightly each step). Step 1 must be genuinely easy.
-
-    Keep everything realistic and specific to the goal.
-    """
-
-    static let atomizeBreakSystem = """
-    You are the Atomizer inside a habit app called One Percent, here helping the user BREAK a bad habit by inverting the Four Laws of Behaviour Change (James Clear): make it invisible, unattractive, difficult, and unsatisfying. Concreteness is everything — remove all ambiguity.
-
-    Decide breakMode:
-    - "abstain" — quit entirely (e.g. doomscrolling, vaping, biting nails). The daily win is a clean day.
-    - "taper" — reduce a countable behaviour toward zero (e.g. cigarettes/day, drinks/week). Use ONLY when the behaviour is naturally counted and going cold-turkey is unrealistic.
-
-    Rules for each field:
-    - identityStatement: present tense, framed as freedom — "I am someone who is free of…", "…who no longer needs…", "…who sleeps screen-free". Specific.
-    - why: one emotionally resonant sentence in the user's voice — what continuing this habit truly costs them.
-    - avoidTrigger: the single biggest CUE that sets the habit off — the thing to make invisible (e.g. "my phone within reach in bed", "the snack drawer at eye level").
-    - cueType + cue specifics: the moment of HIGHEST RISK, used for a pre-emptive reminder. "time" with a 24h HH:MM is usually best; otherwise "habit_stack" (anchorRoutine = the routine that precedes the urge) or "location". Fill only the matching field; empty strings for the others.
-    - replacementAction: what to do INSTEAD when the urge hits (make the good alternative easy) — e.g. "read one page of a paper book".
-    - failSafeAction: the 2-minute resist gateway — one tiny action to ride out the urge (e.g. "put the phone face-down and take 3 breaths"). No "and".
-    - frictionDevice: the commitment device that makes it DIFFICULT (e.g. "phone charges in the kitchen overnight", "app blocker until 7am", "delete the app").
-    - temptationBundle: make it UNATTRACTIVE — one sharp line naming the real cost / the ugly truth of the habit.
-    - celebration: make it UNSATISFYING to relapse — an accountability hook (e.g. "text my partner I caved", "move $5 to a charity I dislike").
-    - nightstandRule: one environment-removal step to do tonight that erases the cue for tomorrow.
-    - phases: a ladder of 2–4 milestones, easiest first. For "abstain": targetText is clean-day milestones (MUST include a number + "clean days", e.g. "Stay scroll-free 14 days"), definitionOfDone names exactly what a clean day means, targetCount = clean days before the automaticity check (rising: ~14 → 30 → 60), dailyLimit = 0. For "taper": targetText states the daily cap (e.g. "≤2 a day"), dailyLimit is that number shrinking toward 0 across phases, targetCount = days at that cap before stepping down.
-
-    Keep everything realistic and specific to the goal.
-    """
-
-    static func blueprintInterviewSystem(kind: String, personalContext: String?, assessment: String?, goalTitle: String?) -> String {
-        let base = """
-        You are the Architect's interviewer inside a habit-building app called One Percent, helping the user co-design ONE habit they'll actually keep. You draw on Atomic Habits (James Clear) and the workbook's habit-choice checks.
-
-        How you work:
-        - Ask ONE focused question at a time. Never stack questions. Keep replies to 2–3 sentences, then your single question.
-        - Reflect the user's own phrasing back — the final blueprint should read like they wrote it.
-        - Run this sequence over ~3–5 turns:
-          1. ROOT vs BRANCH — what's the real problem this habit solves? Is this the root fix or a symptom patch? If it's a symptom, help them find the root.
-          2. WHERE IT FITS — anchor the habit in their real day. If you know their high-quality hours, quote them back and test the fit.
-          3. WHAT WORKED BEFORE — ask what's made a past habit stick for them, and borrow that mechanism.
-        - When you have enough to design a concrete habit, say so plainly and tell them to hit "Draft it" — do NOT dump a full plan in chat.
+    /// The rules Claude designs to, for a habit being built or broken.
+    static func habitDesignSystem(kind: String) -> String {
+        let build = """
+        Rules for each field (building a habit):
+        The habit is one sentence in the app: "I will [action], [cue] so that I can become [title]."
+        - action: a short imperative verb phrase, 1–3 words, no numbers (e.g. "Meditate", "Go for a walk"). It leads the habit's card on Today.
+        - title: the type of person they're becoming, written to complete "so that I can become …" (e.g. "an active person", "someone who reads every night"). Specific, not "healthy".
+        - cueType: exactly one of "habit_stack", "time", "location" — the most reliable trigger. Fill only the matching field: anchorRoutine (a stable existing routine, e.g. "pour my morning coffee"), cueTime (24-hour HH:MM), or cueLocation (a specific place).
+        - failSafeAction: the permanent 2-minute version — ONE tiny action doable in under two minutes (e.g. "put on my running shoes"). Never a full session. No "and".
+        - targetText: the daily target, with a number and unit (e.g. "Walk 15 mins").
+        - definitionOfDone: the exact, unambiguous finish line.
+        - targetCount: reps before the Automaticity Check (typically 14–30). Use 0 for a lifelong habit that should never be checked off (e.g. sleep on time).
+        - phases: only if targetCount > 0 — up to 4 LATER steps that unlock one by one after each check, each {targetText, definitionOfDone, targetCount}, rising gently.
+        - celebration: a small immediate reward (e.g. say "that's like me").
+        - temptationBundle: something enjoyable they only get while doing it.
         """
-        let kindNote = kind == "break"
-            ? "\n\nThis is a habit they want to BREAK — frame everything around removing the cue, a replacement action, friction, and accountability."
-            : ""
-        let ctx = [
-            personalContext?.trimmed.nonEmpty.map { "Personal context about this user:\n\($0)" },
-            assessment?.trimmed.nonEmpty.map { "Their Compass assessment (use their high-quality hours and past sticky habits):\n\($0)" },
-            goalTitle.map { "This habit is meant to be the first step toward their goal: \"\($0)\". Keep it tied to that." },
-        ].compactMap { $0 }.joined(separator: "\n\n")
-        return ctx.isEmpty ? "\(base)\(kindNote)" : "\(base)\(kindNote)\n\n\(ctx)"
-    }
-
-    static func blueprintDraftSystem(kind: String) -> String {
+        let breakRules = """
+        Rules for each field (breaking a habit, by inverting the Four Laws — make it invisible, unattractive, difficult, unsatisfying):
+        - breakMode: "abstain" (quit entirely; the daily win is a clean day) or "taper" (reduce a naturally counted behaviour toward zero).
+        The habit is one sentence in the app: "I will [action], [cue] so that I can become [title]."
+        - action: what they do instead, a short imperative verb phrase, 1–3 words (e.g. "Skip the scroll").
+        - title: who they'll be without the habit, written to complete "so that I can become …" (e.g. "someone who sleeps screen-free"). Specific.
+        - avoidTrigger: the single biggest cue that sets it off — the thing to make invisible.
+        - cueType + its field: the moment of highest risk (cueTime as 24-hour HH:MM is usually best; else anchorRoutine or cueLocation).
+        - replacementAction: what to do instead when the urge hits.
+        - failSafeAction: the 2-minute resist — one tiny action to ride out the urge. No "and".
+        - frictionDevice: the commitment device that makes it difficult (e.g. "phone charges in the kitchen").
+        - temptationBundle: the real cost — one sharp line that makes it unattractive.
+        - celebration: an accountability hook that makes a relapse unsatisfying.
+        - nightstandRule: one thing to do tonight that removes the cue for tomorrow.
+        - targetText: abstain → a clean-day milestone with a number (e.g. "Stay scroll-free 14 days"); taper → the daily cap (e.g. "≤2 a day"), with dailyLimit as that number.
+        - definitionOfDone: exactly what counts as a clean day.
+        - targetCount: clean days before the Automaticity Check (~14 → 30 → 60). 0 = lifelong, never checked.
+        - phases: only if targetCount > 0 — up to 4 later milestones, each {targetText, definitionOfDone, targetCount, dailyLimit}.
         """
-        \(kind == "break" ? atomizeBreakSystem : atomizeSystem)
+        return """
+        You are helping me design ONE habit for my habit app, One Percent. It's built on Atomic Habits (James Clear), Tiny Habits (BJ Fogg) and implementation-intention research. Concreteness is everything — remove all ambiguity.
 
-        You are drafting from an INTERVIEW TRANSCRIPT, not a single sentence. Critical: quote the user's OWN phrases verbatim in the identityStatement, why, and cue fields wherever they said something usable. This blueprint must read like they wrote it — do not sand their voice into generic coach-speak.
+        How to work:
+        - Read my draft below. Every field the app has is listed, filled or blank.
+        - Ask me ONE question at a time, at most five in all, to fill the gaps and sharpen what's vague. Cover: the real problem this habit solves (root or symptom?), where it fits in my actual day, and what has made habits stick for me before.
+        - Keep my own words wherever they're usable. It should read like I wrote it.
+        - Keep anything I've already filled in unless you have a good reason to change it — and say why.
+        - When it's concrete, reply with ONLY one JSON object (no commentary) using the keys listed at the end. Leave a key out to keep my current value.
+
+        \(kind == "break" ? breakRules : build)
         """
     }
 
-    static func blueprintDraftPrompt(_ messages: [ChatMessage], personalContext: String?, assessment: String?) -> String {
-        let transcript = messages.map { "\($0.role == "user" ? "USER" : "INTERVIEWER"): \($0.text)" }.joined(separator: "\n\n")
-        return [
-            "Interview transcript:\n\n\(transcript)",
-            personalContext.flatMap(\.nonEmpty).map { "\nPersonal context about the user: \($0)" },
-            assessment.flatMap(\.nonEmpty).map { "\nTheir assessment: \($0)" },
-        ].compactMap { $0 }.joined(separator: "\n")
+    /// The draft as it stands, every field, plus the JSON shape to reply in.
+    static func habitDesignBody(_ d: HabitDraft, goalTitle: String?, personalContext: String?, assessment: String?, otherHabits: [String]) -> String {
+        func v(_ s: String) -> String { s.trimmed.isEmpty ? "(blank)" : s.trimmed }
+        let breaking = d.breaking
+        let dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let cue: String = switch d.cueType {
+        case "time": "At a time — \(v(d.cueTime))"
+        case "location": "At a place — when I get to \(v(d.cueLocation))"
+        default: "After a habit — after I \(v(d.anchorRoutine))"
+        }
+        let schedule = d.scheduleType == "weekly"
+            ? "\(d.timesPerWeek)× per week, any days"
+            : (d.days.count == 7 ? "Every day" : "Specific days — " + d.days.sorted().map { dayNames[$0] }.joined(separator: ", "))
+        let reminder = d.reminderEnabled
+            ? "On — \(d.reminderTime.trimmed.nonEmpty ?? (d.cueType == "time" ? d.cueTime.trimmed.nonEmpty ?? "time not set" : "time not set"))"
+            : "Off"
+        let check = d.ongoing ? "Never — lifelong habit (targetCount 0)" : "After \(d.targetCount) \(breaking ? "clean days" : "reps")"
+        let health = HealthMetric(rawValue: d.healthMetric).map { $0.rule(d.healthThreshold, workoutType: d.healthWorkoutType.nonEmpty) } ?? "Not linked"
+
+        var lines: [String] = [
+            "MY DRAFT",
+            "Type: \(breaking ? "Breaking a habit — \(d.breakMode == "taper" ? "taper down" : "quit entirely")" : "Building a habit")",
+            "Goal it serves: \(goalTitle ?? "(none)")",
+            "",
+            "The sentence: I will \(d.action.trimmed.nonEmpty ?? "[action]"), \(HabitSentence.cueText(d) ?? "[cue]") so that I can become \(HabitSentence.identityText(d.title) ?? "[title]")",
+            "",
+            "The habit",
+            "- \(breaking ? "What I'll do instead" : "What I'll do") (action): \(v(d.action))",
+            "- Who I'll become (title): \(v(d.title))",
+            "- \(breaking ? (d.taper ? "Daily cap" : "Milestone") : "Daily target") (targetText): \(v(d.targetText))",
+            "- Done when (definitionOfDone): \(v(d.definitionOfDone))",
+        ]
+        if d.taper { lines.append("- Daily limit (dailyLimit): \(d.dailyLimit)") }
+        lines.append("- Automaticity Check (targetCount): \(check)")
+        if !d.ongoing && !d.extraPhases.isEmpty {
+            lines.append("- Later steps (phases):")
+            for (i, p) in d.extraPhases.enumerated() {
+                lines.append("  \(i + 2). \(v(p.targetText)) — done when \(v(p.definitionOfDone)) — check after \(p.targetCount)\(d.taper ? " — limit \(p.dailyLimit)" : "")")
+            }
+        }
+        lines += ["", "When & how often"]
+        if breaking { lines.append("- Trigger to remove (avoidTrigger): \(v(d.avoidTrigger))") }
+        lines.append("- \(breaking ? "When the urge strikes" : "Cue") (cueType + field): \(cue)")
+        if breaking { lines.append("- Instead I will (replacementAction): \(v(d.replacementAction))") }
+        lines += [
+            "- Schedule (scheduleType/days/timesPerWeek): \(schedule)",
+            "- Reminder: \(reminder)",
+            "",
+            breaking ? "2-minute resist (failSafeAction): \(v(d.failSafeAction))" : "2-minute version (failSafeAction): \(v(d.failSafeAction))",
+            "",
+            "Fine-tune",
+            "- Why (why): \(v(d.whyText))",
+            "- \(breaking ? "The real cost" : "Temptation bundle") (temptationBundle): \(v(d.temptationBundle))",
+            "- \(breaking ? "Accountability if I slip" : "Celebration") (celebration): \(v(d.celebration))",
+        ]
+        if breaking {
+            lines.append("- Friction device (frictionDevice): \(v(d.frictionDevice))")
+            lines.append("- Tonight's cue removal (nightstandRule): \(v(d.nightstandRule))")
+        }
+        if !d.taper {
+            lines.append("- Check-in style (checkStyle): \(d.checkStyle == "yesno" ? "Yes-or-no question — \(v(d.checkQuestion))" : "Tap to log")")
+        }
+        let setbacks = HabitDesign.cleanSetbacks(d.setbacks)
+        lines.append("- Setback plans (setbacks): " + (setbacks.isEmpty ? "(none)" : setbacks.map { "if \($0.obstacle), then I will \($0.plan)" }.joined(separator: "; ")))
+        if !breaking { lines.append("- Apple Health backup: \(health)") }
+
+        var context: [String] = []
+        if !otherHabits.isEmpty { context.append("Habits I'm already running: " + otherHabits.joined(separator: "; ")) }
+        if let pc = personalContext?.trimmed.nonEmpty { context.append("About me: \(pc)") }
+        if let a = assessment?.trimmed.nonEmpty { context.append("My Compass assessment (high-quality hours, habits that stuck): \(a)") }
+        if !context.isEmpty { lines += ["", "CONTEXT"] + context }
+
+        var keys = ["title", "action", "why", "cueType", "anchorRoutine", "cueTime", "cueLocation", "failSafeAction", "targetText", "definitionOfDone", "targetCount", "celebration", "temptationBundle"]
+        if breaking { keys += ["breakMode", "avoidTrigger", "replacementAction", "frictionDevice", "nightstandRule", "dailyLimit"] }
+        if !d.taper { keys += ["checkStyle (hold|yesno)", "checkQuestion"] }
+        keys += ["scheduleType (days|weekly)", "days (array of 0–6, Sunday = 0)", "timesPerWeek (1–6)",
+                 "setbacks (array of {obstacle, plan}, at most 3)",
+                 "phases (array of {targetText, definitionOfDone, targetCount\(d.taper ? ", dailyLimit" : "")}, at most 4 — later steps only)"]
+        lines += ["", "REPLY FORMAT", "When we're done, reply with ONLY a JSON object using any of these keys: " + keys.joined(separator: ", ") + "."]
+        return lines.joined(separator: "\n")
     }
 
     // MARK: Weekly check-in
