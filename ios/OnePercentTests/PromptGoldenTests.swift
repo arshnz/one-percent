@@ -21,21 +21,13 @@ private func normalise(_ text: String) -> String {
     }.joined(separator: "\n")
 }
 
-/// The wearable block belongs to the Body layer's own test.
-private func withoutWearable(_ text: String) -> String {
-    guard let r = text.range(of: "\n\nWearable data") else { return text }
-    let tail = text[r.lowerBound...]
-    guard let end = tail.range(of: "\n\"\"\"") else { return String(text[..<r.lowerBound]) }
-    return String(text[..<r.lowerBound]) + String(tail[end.lowerBound...])
-}
-
 @MainActor
 func expectPrompts(_ p: [String: Any], ctx: ModelContext, now: Date, tz: String) throws {
     let habits = try ctx.fetch(FetchDescriptor<Habit>())
     let goals = try ctx.fetch(FetchDescriptor<Goal>())
     let checkIns = try ctx.fetch(FetchDescriptor<CheckIn>())
     let profile = try ctx.fetch(FetchDescriptor<Profile>()).first!
-    let pc = profile.personalContext, assessment = profile.assessment
+    let pc = profile.personalContext
 
     func same(_ label: String, _ got: String, _ want: Any?) {
         let w = normalise(want as? String ?? "<missing>"), g = normalise(got)

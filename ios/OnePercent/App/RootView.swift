@@ -59,34 +59,23 @@ struct MainTabView: View {
         @Bindable var router = router
         TabView(selection: $router.tab) {
             Tab("Compass", systemImage: "safari", value: AppRouter.TabKey.compass) {
-                CompassView().macColumn()
+                CompassView()
             }
             Tab("Today", systemImage: "sun.max", value: AppRouter.TabKey.today) {
-                LaunchpadView().macColumn()
+                LaunchpadView()
             }
             Tab("Momentum", systemImage: "chart.line.uptrend.xyaxis", value: AppRouter.TabKey.momentum) {
                 MomentumView(
                     onEditHabit: { router.architect = ArchitectSeed(habit: $0) },
                     onAddHabit: { router.architect = ArchitectSeed() },
                     habitFooter: HabitFooterSlot.factory,
-                    measuredExtra: AnyView(WearableSeriesView()),
                     bodyView: BodyTabSlot.factory
                 )
-                .macColumn()
             }
         }
-        .macSidebarTabs()
-        .onChange(of: router.tab) { _, new in
-            if new == .learn {
-                router.tab = .today
-                router.showCoach = true
-            } else if new == .body {
-                router.tab = .momentum
-            }
-        }
-        .sheet(item: $router.architect) { ArchitectView(seed: $0).environment(router).toasts().macSheet(width: 640, height: 760) }
-        .sheet(isPresented: $router.showCoach) { LearningView(inSheet: true).toasts().macSheet(width: 600, height: 740) }
-        .sheet(isPresented: $router.showSettings) { SettingsView().toasts().macSheet(width: 560, height: 720) }
+        .sheet(item: $router.architect) { ArchitectView(seed: $0).toasts() }
+        .sheet(isPresented: $router.showCoach) { LearningView(inSheet: true).toasts() }
+        .sheet(isPresented: $router.showSettings) { SettingsView().toasts() }
         .onAppear { NotificationTaps.shared.router = router }
         #if os(iOS)
         // Flush interactive widget votes and catch up Health-linked habits on foreground.

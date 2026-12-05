@@ -131,16 +131,6 @@ nonisolated enum BodyMetric: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    nonisolated var short: String {
-        switch self {
-        case .restingHr: "Resting HR"
-        case .sleepMinutes: "Sleep"
-        case .hrvNight: "HRV"
-        case .bodyBatteryHigh: "Body Battery"
-        case .stressAvg: "Stress"
-        }
-    }
-
     nonisolated var unit: String {
         switch self {
         case .restingHr: "bpm"

@@ -49,7 +49,6 @@ nonisolated enum Schedule: Equatable, Sendable {
 
 nonisolated struct ResolvedDay: Equatable {
     let date: String
-    let weekday: Int
     /// True when this day asks something of the habit — the flag the whole app reads.
     let scheduled: Bool
 }
@@ -109,8 +108,7 @@ nonisolated enum ScheduleResolver {
         switch sched {
         case .days(let days):
             return weekDates.map { date in
-                let wd = LocalDate.weekday(date)
-                return ResolvedDay(date: date, weekday: wd, scheduled: bounds.eligible(date) && days.contains(wd))
+                ResolvedDay(date: date, scheduled: bounds.eligible(date) && days.contains(LocalDate.weekday(date)))
             }
         case .weekly(let rawQuota):
             let live = weekDates.filter(bounds.eligible)
@@ -125,7 +123,7 @@ nonisolated enum ScheduleResolver {
                 marked.insert(d)
                 remaining -= 1
             }
-            return weekDates.map { ResolvedDay(date: $0, weekday: LocalDate.weekday($0), scheduled: marked.contains($0)) }
+            return weekDates.map { ResolvedDay(date: $0, scheduled: marked.contains($0)) }
         }
     }
 

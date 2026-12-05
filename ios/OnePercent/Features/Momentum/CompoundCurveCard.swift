@@ -25,7 +25,7 @@ struct CompoundCurveCard: View {
         let progressDays: Double
         let activeDays: Int
         let projWeeks: Int
-        let markers: [(day: Int, value: Double, label: String)]
+        let markers: [(day: Int, value: Double)]
         var histDays: Int { actual.count }
         var current: Double { actual.last?.value ?? 1 }
     }
@@ -43,11 +43,11 @@ struct CompoundCurveCard: View {
         let starting = data.totalVotes == 0
         let promise = starting && weekly > 0 ? Compound.project(from: 0, perWeek: Double(weekly), weeks: projWeeks) : nil
         let index = Dictionary(actual.enumerated().map { ($1.date, $0) }, uniquingKeysWith: { a, _ in a })
-        var markers: [(Int, Double, String)] = []
+        var markers: [(Int, Double)] = []
         for t in data.trajectory {
             for p in t.phases {
                 guard let g = p.graduatedAt, let i = index[LocalDate.of(g, tz: "UTC")] else { continue }
-                markers.append((i, actual[i].value, "\(t.habit.title) · Phase \(p.phaseNumber) graduated"))
+                markers.append((i, actual[i].value))
             }
         }
         return Model(
@@ -132,7 +132,7 @@ struct CompoundCurveCard: View {
                 PointMark(x: .value("Day", mk.day), y: .value("×", mk.value))
                     .foregroundStyle(Theme.green).symbolSize(40)
             }
-            if let sel = readout(m, totalDays: totalDays) {
+            if let sel = readout(m) {
                 RuleMark(x: .value("Sel", sel.day)).foregroundStyle(Theme.faint.opacity(0.5))
                 PointMark(x: .value("Sel", sel.day), y: .value("×", sel.value)).foregroundStyle(Theme.accent)
                     .annotation(position: .top, spacing: 6, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
@@ -159,7 +159,7 @@ struct CompoundCurveCard: View {
         .accessibilityLabel("Compound curve at \(Compound.format(m.current))")
     }
 
-    private func readout(_ m: Model, totalDays: Int) -> (day: Int, value: Double, title: String, note: String?)? {
+    private func readout(_ m: Model) -> (day: Int, value: Double, title: String, note: String?)? {
         guard let d = selectedDay else { return nil }
         let today = m.histDays - 1
         if d <= today {
@@ -237,25 +237,5 @@ struct CompoundCurveCard: View {
             Eyebrow(showMaths ? "Hide the calculation" : "How this is calculated")
         }
         .tint(Theme.faint)
-    }
-}
-
-nonisolated extension DateText {
-    /// "29 Oct 2026"
-    static func dayMonthYear(_ iso: String) -> String { formatted(iso, "d MMM yyyy") }
-    /// "October 2026"
-    static func monthYear(_ iso: String) -> String { formatted(iso, "MMMM yyyy") }
-    /// "Oct 29"
-    static func shortMonthDay(_ iso: String) -> String { formatted(iso, "MMM d") }
-
-    static func formatted(_ iso: String, _ pattern: String) -> String {
-        let parse = DateFormatter()
-        parse.locale = Locale(identifier: "en_US_POSIX")
-        parse.timeZone = TimeZone(identifier: "UTC")
-        parse.dateFormat = "yyyy-MM-dd"
-        let out = DateFormatter()
-        out.timeZone = TimeZone(identifier: "UTC")
-        out.dateFormat = pattern
-        return parse.date(from: iso).map(out.string) ?? iso
     }
 }

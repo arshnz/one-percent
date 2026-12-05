@@ -12,7 +12,6 @@ nonisolated enum Verdict: String { case insufficient, noEffect = "no_effect", as
 nonisolated struct EffectResult: Identifiable {
     let metric: BodyMetric
     let lagDays: Int
-    let windowDays: Int
     let hit: (n: Int, median: Double)
     let miss: (n: Int, median: Double)
     /// hit − miss, raw sign.
@@ -21,7 +20,6 @@ nonisolated struct EffectResult: Identifiable {
     let verdict: Verdict
     /// True when the difference runs the way you'd want; nil if undecided.
     let improved: Bool?
-    let needMoreDays: Int?
     /// Already correctly hedged — render it verbatim.
     let sentence: String
 
@@ -30,9 +28,6 @@ nonisolated struct EffectResult: Identifiable {
 
 nonisolated struct MissPredictor {
     let metric: BodyMetric
-    let hitDays: (n: Int, median: Double)
-    let missDays: (n: Int, median: Double)
-    let difference: Double
     let pValue: Double
     let verdict: Verdict
     let sentence: String
@@ -57,8 +52,6 @@ nonisolated struct HabitSnapshot: Sendable {
         createdOn = LocalDate.of(h.createdAt, tz: tz)
         logs = Dictionary((h.logs ?? []).map { ($0.date, $0.status) }, uniquingKeysWith: { a, _ in a })
     }
-
-    nonisolated var hitDates: Set<String> { Set(logs.filter { $0.value == "target" || $0.value == "failsafe" }.keys) }
 }
 
 
@@ -93,8 +86,8 @@ nonisolated enum HabitEffect {
         let hm = (hit.count, Stats.median(hit)), mm = (miss.count, Stats.median(miss))
         if hit.count < minPerGroup || miss.count < minPerGroup {
             return EffectResult(
-                metric: metric, lagDays: lag, windowDays: windowDays, hit: hm, miss: mm, difference: 0, pValue: 1,
-                verdict: .insufficient, improved: nil, needMoreDays: max(minPerGroup - hit.count, minPerGroup - miss.count),
+                metric: metric, lagDays: lag, hit: hm, miss: mm, difference: 0, pValue: 1,
+                verdict: .insufficient, improved: nil,
                 sentence: hit.count < minPerGroup
                     ? "Not enough reps yet to compare — about \(minPerGroup - hit.count) more days doing this would make it answerable."
                     : "Not enough missed days to compare against. That is a good problem to have."
@@ -108,14 +101,14 @@ nonisolated enum HabitEffect {
         let when = lag == 0 ? "on days you did this" : "the day after you did this"
         if p >= 0.05 {
             return EffectResult(
-                metric: metric, lagDays: lag, windowDays: windowDays, hit: hm, miss: mm, difference: difference, pValue: p,
-                verdict: .noEffect, improved: nil, needMoreDays: nil,
+                metric: metric, lagDays: lag, hit: hm, miss: mm, difference: difference, pValue: p,
+                verdict: .noEffect, improved: nil,
                 sentence: "No clear difference yet. Over \(windowDays) days, \(metric.inline) \(when) was within the range of ordinary variation."
             )
         }
         return EffectResult(
-            metric: metric, lagDays: lag, windowDays: windowDays, hit: hm, miss: mm, difference: difference, pValue: p,
-            verdict: .associated, improved: improved, needMoreDays: nil,
+            metric: metric, lagDays: lag, hit: hm, miss: mm, difference: difference, pValue: p,
+            verdict: .associated, improved: improved,
             sentence: "\(when.prefix(1).uppercased())\(when.dropFirst()), your \(metric.inline) was \(size)\(unit) \(difference < 0 ? "lower" : "higher") — bigger than chance would usually produce over \(windowDays) days. That is an association, not proof the habit caused it."
         )
     }
@@ -148,7 +141,7 @@ nonisolated enum HabitEffect {
             }
             let hm = (hit.count, Stats.median(hit)), mm = (miss.count, Stats.median(miss))
             if hit.count < minPerGroup || miss.count < minPerGroup {
-                return MissPredictor(metric: metric, hitDays: hm, missDays: mm, difference: 0, pValue: 1, verdict: .insufficient,
+                return MissPredictor(metric: metric, pValue: 1, verdict: .insufficient,
                                      sentence: "Not enough of both kinds of day yet to compare \(metric.inline).")
             }
             let difference = mm.1 - hm.1
@@ -156,7 +149,7 @@ nonisolated enum HabitEffect {
             let size = Stats.toFixed(abs(difference), metric.precision)
             let unit = metric.unit.isEmpty ? "" : " \(metric.unit)"
             return MissPredictor(
-                metric: metric, hitDays: hm, missDays: mm, difference: difference, pValue: p,
+                metric: metric, pValue: p,
                 verdict: p < 0.05 ? .associated : .noEffect,
                 sentence: p < 0.05
                     ? "On days you missed something, your \(metric.inline) was \(size)\(unit) \(difference < 0 ? "lower" : "higher") than on days you kept everything — bigger than chance would usually produce. Which way the causation runs is not something this can tell you."

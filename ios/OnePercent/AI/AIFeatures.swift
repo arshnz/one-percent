@@ -47,7 +47,6 @@ enum Insights {
 
 struct CoachView: View {
     @Environment(\.modelContext) private var ctx
-    @Environment(Toasts.self) private var toasts
     @Query(sort: \CoachConversation.lastMessageAt, order: .reverse) private var conversations: [CoachConversation]
 
     @State private var open: CoachConversation?

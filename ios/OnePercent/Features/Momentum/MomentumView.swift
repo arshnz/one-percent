@@ -11,8 +11,6 @@ struct MomentumView: View {
     var habitFooter: ((Habit) -> AnyView)?
     /// Rendered inside the Compound Curve / Measured deep dive (used on Mac).
     var measuredExtra: AnyView?
-    /// The cached "What the data says" card (it refreshes via the AI layer).
-    var insights: AnyView?
     /// Optional Body view shown as a second segment on iPhone.
     var bodyView: (() -> AnyView)?
 
@@ -242,7 +240,7 @@ struct MomentumView: View {
                             detailStats(data)
                             MeasuredSeriesView(data: data, extra: bodyView == nil ? measuredExtra : nil)
                         case .insights:
-                            if let insights { insights } else { InsightsCardView(profile: profiles.first) }
+                            InsightsCardView(profile: profiles.first)
                         case .checkIns:
                             CheckInHistoryView(checkIns: Array(checkIns.prefix(20)))
                         }

@@ -7,7 +7,6 @@ struct ImportView: View {
     @Environment(\.modelContext) private var ctx
     @State private var picking = false
     @State private var error: String?
-    @State private var summary: Importer.Summary?
 
     var body: some View {
         VStack(spacing: 24) {
@@ -54,7 +53,7 @@ struct ImportView: View {
                 let url = try result.get()
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                summary = try Importer.run(try Data(contentsOf: url), into: ctx)
+                _ = try Importer.run(try Data(contentsOf: url), into: ctx)
             } catch {
                 self.error = error.localizedDescription
             }

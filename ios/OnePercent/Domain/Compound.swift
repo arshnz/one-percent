@@ -130,7 +130,6 @@ enum Compound {
         let atOneMoreDay: [ProjectedPoint]
         let paceEnd: Double
         let oneMoreEnd: Double
-        let activeDaysPerWeek: Int
     }
 
     /// The two forward lines. When rhythm is 0 the pace line goes flat and the
@@ -145,7 +144,7 @@ enum Compound {
         let oneMore = project(from: progressDays, perWeek: oneMorePerWeek, weeks: weeks)
         return Projection(
             current: multiplier(progressDays), atCurrentPace: pace, atOneMoreDay: oneMore,
-            paceEnd: pace.last!.value, oneMoreEnd: oneMore.last!.value, activeDaysPerWeek: weeklyActive
+            paceEnd: pace.last!.value, oneMoreEnd: oneMore.last!.value
         )
     }
 

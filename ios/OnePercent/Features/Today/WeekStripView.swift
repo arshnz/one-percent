@@ -87,31 +87,33 @@ struct WeekStripView: View {
 }
 
 nonisolated enum DateText {
-    private static func date(_ iso: String) -> Date {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: iso) ?? Date()
-    }
-
-    private static func format(_ iso: String, _ pattern: String) -> String {
-        let f = DateFormatter()
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = pattern
-        return f.string(from: date(iso))
+    static func formatted(_ iso: String, _ pattern: String) -> String {
+        let parse = DateFormatter()
+        parse.locale = Locale(identifier: "en_US_POSIX")
+        parse.timeZone = TimeZone(identifier: "UTC")
+        parse.dateFormat = "yyyy-MM-dd"
+        let out = DateFormatter()
+        out.timeZone = TimeZone(identifier: "UTC")
+        out.dateFormat = pattern
+        return parse.date(from: iso).map(out.string) ?? iso
     }
 
     /// "Wednesday"
-    static func weekday(_ iso: String) -> String { format(iso, "EEEE") }
+    static func weekday(_ iso: String) -> String { formatted(iso, "EEEE") }
     /// "Wednesday, Oct 29"
-    static func dayMonth(_ iso: String) -> String { format(iso, "EEEE, MMM d") }
+    static func dayMonth(_ iso: String) -> String { formatted(iso, "EEEE, MMM d") }
     /// "October 27"
-    static func monthDay(_ iso: String) -> String { format(iso, "MMMM d") }
+    static func monthDay(_ iso: String) -> String { formatted(iso, "MMMM d") }
     /// "Wednesday, October 29"
-    static func long(_ iso: String) -> String { format(iso, "EEEE, MMMM d") }
+    static func long(_ iso: String) -> String { formatted(iso, "EEEE, MMMM d") }
     /// "Wed 29"
-    static func shortWeekdayDay(_ iso: String) -> String { format(iso, "EEE d") }
+    static func shortWeekdayDay(_ iso: String) -> String { formatted(iso, "EEE d") }
     /// "Wed, Oct 29"
-    static func shortDayMonth(_ iso: String) -> String { format(iso, "EEE, MMM d") }
+    static func shortDayMonth(_ iso: String) -> String { formatted(iso, "EEE, MMM d") }
+    /// "29 Oct 2026"
+    static func dayMonthYear(_ iso: String) -> String { formatted(iso, "d MMM yyyy") }
+    /// "October 2026"
+    static func monthYear(_ iso: String) -> String { formatted(iso, "MMMM yyyy") }
+    /// "Oct 29"
+    static func shortMonthDay(_ iso: String) -> String { formatted(iso, "MMM d") }
 }

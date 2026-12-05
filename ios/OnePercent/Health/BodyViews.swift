@@ -430,7 +430,6 @@ struct HabitEffectCard: View {
     @Query private var rows: [BodyDay]
     @Query private var profiles: [Profile]
     @State private var results: [EffectResult] = []
-    @State private var adding = false
 
     private var links: [HabitMetricLink] { (habit.metricLinks ?? []).sorted { $0.createdAt < $1.createdAt } }
     private var tz: String { profiles.first?.timezone ?? TimeZone.current.identifier }

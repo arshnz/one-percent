@@ -29,16 +29,6 @@ extension View {
         #endif
     }
 
-    /// Mac: the tabs become a sidebar, and forms use the grouped, iOS-like
-    /// layout — the Mac's default two-column form squeezes every field.
-    @ViewBuilder func macSidebarTabs() -> some View {
-        #if os(macOS)
-        tabViewStyle(.sidebarAdaptable).formStyle(.grouped)
-        #else
-        self
-        #endif
-    }
-
     /// Mac: the screens were laid out for a phone, so keep them to a readable
     /// column in the middle of a wide window rather than stretched edge to edge.
     @ViewBuilder func macColumn(_ width: CGFloat = 760) -> some View {
@@ -96,42 +86,6 @@ enum Clipboard {
             if let newValue { NSPasteboard.general.setString(newValue, forType: .string) }
             #endif
         }
-    }
-}
-
-enum PlatformImage {
-    static func image(_ data: Data) -> Image? {
-        #if os(iOS)
-        UIImage(data: data).map { Image(uiImage: $0) }
-        #else
-        NSImage(data: data).map { Image(nsImage: $0) }
-        #endif
-    }
-
-    /// Re-encode as JPEG with the longest side at most `maxSide` points.
-    static func downscale(_ data: Data, maxSide: CGFloat) -> Data {
-        #if os(iOS)
-        guard let img = UIImage(data: data) else { return data }
-        let scale = min(1, maxSide / max(img.size.width, img.size.height))
-        let size = CGSize(width: img.size.width * scale, height: img.size.height * scale)
-        let out = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-        return out.jpegData(compressionQuality: 0.8) ?? data
-        #else
-        guard let rep = NSBitmapImageRep(data: data) else { return data }
-        let w = CGFloat(rep.pixelsWide), h = CGFloat(rep.pixelsHigh)
-        let scale = min(1, maxSide / max(w, h))
-        let size = NSSize(width: (w * scale).rounded(), height: (h * scale).rounded())
-        guard let out = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-        ) else { return data }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
-        rep.draw(in: NSRect(origin: .zero, size: size))
-        NSGraphicsContext.restoreGraphicsState()
-        return out.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) ?? data
-        #endif
     }
 }
 

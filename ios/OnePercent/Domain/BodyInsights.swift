@@ -13,7 +13,6 @@ nonisolated struct Finding: Identifiable, Equatable {
     let headline: String
     let detail: String
     let pValue: Double?
-    let metric: BodyMetric?
 
     var id: String { kind + headline }
 }
@@ -62,7 +61,7 @@ nonisolated enum BodyInsights {
             kind: "sleep_regularity",
             headline: "You fall asleep around \(fmtClock(c.meanFraction * 1440)), give or take \(Int(Stats.jsRound(sd))) minutes",
             detail: "Across \(fractions.count) nights that spread is \(verdict). \(device) scores how long and how deeply you slept but never when you started — and the start is the part you actually choose.",
-            pValue: nil, metric: nil
+            pValue: nil
         )]
     }
 
@@ -111,7 +110,7 @@ nonisolated enum BodyInsights {
                 headline: "\(c.lag == 1 ? "The day after" : "Two days after") \(c.type.replacingOccurrences(of: "_", with: " ")), your \(c.metric.inline) is \(fmtMetric(c.metric, diff, legacyCopy: legacyCopy)) \(diff < 0 ? "lower" : "higher")",
                 detail: "Compared with days that had no session in the previous 48 hours (\(c.after.count) vs \(c.rest.count) days). "
                     + (better ? "That is the direction you would want." : "That is the cost of the session — worth knowing when you plan the next one."),
-                pValue: ps[i], metric: c.metric
+                pValue: ps[i]
             )
         }
     }
@@ -141,7 +140,7 @@ nonisolated enum BodyInsights {
                 kind: "weekday",
                 headline: "\(names[c.wd]) are different: \(c.metric.inline) runs \(fmtMetric(c.metric, diff, legacyCopy: legacyCopy)) \(diff < 0 ? "lower" : "higher")",
                 detail: "Across \(c.on.count) \(names[c.wd].lowercased()) against \(c.off.count) other days. A weekly rhythm is usually something in your calendar rather than something in your body.",
-                pValue: ps[i], metric: c.metric
+                pValue: ps[i]
             )
         }
     }
@@ -192,7 +191,7 @@ nonisolated enum BodyInsights {
                 headline: "Your \(metric.inline) baseline \(rose ? "stepped up" : "stepped down") around \(DateText.formatted(series[observed.idx].0, "d MMMM"))",
                 detail: "\(fmtMetric(metric, before, legacyCopy: legacyCopy)) before, \(fmtMetric(metric, after, legacyCopy: legacyCopy)) after — and it has not gone back. "
                     + (better ? "Whatever changed then is worth keeping." : "Something changed around then. Only you know what; the data just knows when."),
-                pValue: p, metric: metric
+                pValue: p
             ))
         }
         return out

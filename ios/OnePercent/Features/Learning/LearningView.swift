@@ -64,8 +64,6 @@ enum CoachSlot {
     @MainActor @ViewBuilder static func make() -> some View {
         if let f = factory {
             f()
-        } else {
-            Text("The habit coach arrives with the on-device AI.").font(.ui(14)).foregroundStyle(Theme.faint)
         }
     }
 }

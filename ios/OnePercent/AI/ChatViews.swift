@@ -40,7 +40,6 @@ struct GuidedChatView: View {
     /// Builds the system prompt at send time, so it sees the latest data.
     let system: () -> String
     var placeholder = "Say it in your own words…"
-    var onStreamingChange: ((Bool) -> Void)?
 
     @State private var input = ""
     @State private var pendingHandOffInput: String?
@@ -116,7 +115,6 @@ struct GuidedChatView: View {
         let reply = ChatMessage(role: "model", text: "")
         messages.append(reply)
         streaming = true
-        onStreamingChange?(true)
         Task {
             do {
                 for try await partial in AIEngine.stream(system: sys, prompt: prompt) {
@@ -127,7 +125,6 @@ struct GuidedChatView: View {
                 messages.removeAll { $0.id == reply.id && $0.text.isEmpty }
             }
             streaming = false
-            onStreamingChange?(false)
         }
     }
 }

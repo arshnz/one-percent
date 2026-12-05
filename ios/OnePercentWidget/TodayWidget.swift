@@ -217,11 +217,11 @@ extension WidgetSnapshot {
         date: WidgetSnapshot.iso(Date(), tz: .current),
         timezone: TimeZone.current.identifier,
         rows: [
-            .init(uid: "a", title: "Meditate every morning", action: "10 minutes", accent: 0x6B8F71, isAnchor: true, isBreak: false,
+            .init(uid: "a", title: "Meditate every morning", action: "10 minutes", accent: 0x6B8F71, isAnchor: true,
                   status: "target", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-            .init(uid: "b", title: "Read before bed", action: "10 pages", accent: 0x5B7F95, isAnchor: false, isBreak: false,
+            .init(uid: "b", title: "Read before bed", action: "10 pages", accent: 0x5B7F95, isAnchor: false,
                   status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-            .init(uid: "c", title: "Run outdoors", action: "3 km", accent: 0xC2855A, isAnchor: false, isBreak: false,
+            .init(uid: "c", title: "Run outdoors", action: "3 km", accent: 0xC2855A, isAnchor: false,
                   status: nil, days: nil, optionalToday: true, offToday: false),
         ]
     )

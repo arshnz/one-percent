@@ -323,10 +323,7 @@ struct HabitRowView: View {
             if identityLine != nil { t = t + Text(".").font(.serif(16.5)).foregroundStyle(Theme.ink2) }
             return t
         }
-        let line = TodayState.voteLine(action: action, target: target)
-        guard detailInline else { return style(Text(TodayState.voteLine(action: action, target: "").main)) }
-        guard let detail = line.detail else { return style(Text(line.main)) }
-        return style(Text(line.main)) + Text("  ·  \(detail)").font(.ui(13)).foregroundStyle(Theme.muted)
+        return style(Text(TodayState.voteLine(action: action, target: "").main))
     }
 
     // MARK: Subtitle, Timing & Badges
@@ -668,10 +665,10 @@ struct HabitRowView: View {
             )
         case .nextPhase:
             NextPhaseSheet(
-                habitTitle: h.title, action: h.action, nextPhaseNumber: (item.phase?.phaseNumber ?? 1) + 1,
+                habitTitle: h.title, action: h.action,
                 taper: taper, initialDailyLimit: max(0, (item.phase?.dailyLimit ?? 1) - 1),
-                onSave: { target, done, count, limit in
-                    if write({ try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, dailyLimit: limit, ctx: ctx) }) {
+                onSave: { target, count, limit in
+                    if write({ try DailyLoop.addPhase(h, targetText: target, definitionOfDone: nil, targetCount: count, dailyLimit: limit, ctx: ctx) }) {
                         toasts.show("Next phase set — onward.")
                         sheet = nil
                     }

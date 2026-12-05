@@ -38,7 +38,6 @@ final class NotificationTaps: NSObject, UNUserNotificationCenterDelegate {
         router.showSettings = false
         switch tab {
         case "compass": router.tab = .compass
-        case "momentum": router.tab = .momentum
         default: router.tab = .today
         }
     }

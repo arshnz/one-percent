@@ -26,7 +26,6 @@ struct MomentumData {
 
     struct PhaseStep: Equatable {
         let phaseNumber: Int
-        let targetText: String
         let targetCount: Int
         let status: String
         let graduatedAt: Date?
@@ -258,7 +257,7 @@ enum Momentum {
                 missPattern: missPattern,
                 setbackObstacles: h.setbackPlanList.map(\.obstacle).filter { !$0.isEmpty },
                 phases: h.sortedPhases.map {
-                    MomentumData.PhaseStep(phaseNumber: $0.phaseNumber, targetText: $0.targetText, targetCount: $0.targetCount, status: $0.status, graduatedAt: $0.graduatedAt)
+                    MomentumData.PhaseStep(phaseNumber: $0.phaseNumber, targetCount: $0.targetCount, status: $0.status, graduatedAt: $0.graduatedAt)
                 }
             ))
         }

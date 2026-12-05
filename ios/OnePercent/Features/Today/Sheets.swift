@@ -347,12 +347,11 @@ struct NextPhaseSheet: View {
     let habitTitle: String
     /// The habit's action, so the new amount reads into it: "I will meditate for 10 minutes".
     var action: String? = nil
-    let nextPhaseNumber: Int
     var taper = false
     var initialDailyLimit = 1
-    let onSave: (String, String?, Int, Int?) -> Void
+    let onSave: (String, Int, Int?) -> Void
     /// Retire it to the Hall of Fame instead of setting another step.
-    var onInduct: (() -> Void)? = nil
+    let onInduct: () -> Void
     let onClose: () -> Void
 
     @State private var target = ""
@@ -372,17 +371,15 @@ struct NextPhaseSheet: View {
                     Text("**\(lead)** is on autopilot. Call it mastered, or raise the bar a little — enough to stretch you without breaking the routine.")
                         .font(.ui(14)).foregroundStyle(Theme.ink2)
                 }
-                if let onInduct {
-                    Section {
-                        Button {
-                            onInduct()
-                        } label: {
-                            Label("Induct into Hall of Fame", systemImage: "trophy")
-                                .font(.ui(15, weight: .semibold))
-                        }
-                    } footer: {
-                        Text("It leaves Today and frees a slot for a new habit. Bring it back anytime from Momentum.")
+                Section {
+                    Button {
+                        onInduct()
+                    } label: {
+                        Label("Induct into Hall of Fame", systemImage: "trophy")
+                            .font(.ui(15, weight: .semibold))
                     }
+                } footer: {
+                    Text("It leaves Today and frees a slot for a new habit. Bring it back anytime from Momentum.")
                 }
                 Section {
                     TextField(taper ? "e.g. ≤1 a day" : "e.g. 10 minutes", text: $target)
@@ -398,12 +395,12 @@ struct NextPhaseSheet: View {
                     Stepper("\(count) reps", value: $count, in: 1...365)
                 }
             }
-            .navigationTitle(onInduct == nil ? "Phase \(nextPhaseNumber)" : "What’s next?")
+            .navigationTitle("What’s next?")
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Later", action: onClose) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { onSave(target.trimmed, nil, count, taper ? dailyLimit : nil) }
+                    Button("Save") { onSave(target.trimmed, count, taper ? dailyLimit : nil) }
                         .disabled(target.trimmed.isEmpty)
                 }
             }

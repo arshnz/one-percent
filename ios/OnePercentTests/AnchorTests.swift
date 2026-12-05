@@ -164,8 +164,8 @@ import Testing
             date: today,
             timezone: tz,
             rows: [
-                .init(uid: "h1", title: "Meditate", action: "10m", accent: 0x6B8F71, isAnchor: true, isBreak: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-                .init(uid: "h2", title: "Phone", action: "≤2", accent: 0x5C6BC0, isAnchor: false, isBreak: true, isTaper: true, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "h1", title: "Meditate", action: "10m", accent: 0x6B8F71, isAnchor: true, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "h2", title: "Phone", action: "≤2", accent: 0x5C6BC0, isAnchor: false, isTaper: true, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
             ]
         )
 
@@ -189,9 +189,9 @@ import Testing
             date: today,
             timezone: tz,
             rows: [
-                .init(uid: "a", title: "Done 1", action: "10m", accent: 0x6B8F71, isAnchor: true, isBreak: false, status: "target", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-                .init(uid: "b", title: "Open 1", action: "10m", accent: 0x5B7F95, isAnchor: false, isBreak: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-                .init(uid: "c", title: "Open 2", action: "10m", accent: 0xC2855A, isAnchor: false, isBreak: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "a", title: "Done 1", action: "10m", accent: 0x6B8F71, isAnchor: true, status: "target", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "b", title: "Open 1", action: "10m", accent: 0x5B7F95, isAnchor: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "c", title: "Open 2", action: "10m", accent: 0xC2855A, isAnchor: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
             ]
         )
         let day = snap.day(at: now)

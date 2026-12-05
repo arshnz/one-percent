@@ -71,7 +71,7 @@ struct MacMainView: View {
         .onChange(of: selection) {
             if case .section(let t) = selection, router.tab != t { router.tab = t }
         }
-        .sheet(item: $router.architect) { ArchitectView(seed: $0).environment(router).macSheet(width: 640, height: 760) }
+        .sheet(item: $router.architect) { ArchitectView(seed: $0).macSheet(width: 640, height: 760) }
         .sheet(isPresented: $router.showSettings) { SettingsView().macSheet(width: 560, height: 720) }
         .confirmationDialog("Archive this habit?", isPresented: Binding(get: { archiving != nil }, set: { if !$0 { archiving = nil } }), titleVisibility: .visible) {
             Button("Archive", role: .destructive) {
@@ -94,7 +94,7 @@ struct MacMainView: View {
     private func habitRow(_ h: Habit, today: String) -> some View {
         let log = (h.logs ?? []).first { $0.date == today }
         return Label {
-            Text(Self.shortName(h.title)).lineLimit(1)
+            Text(TodayState.shortName(h.title)).lineLimit(1)
         } icon: {
             Image(systemName: h.kind == "break" ? "shield.fill" : "circle.fill")
                 .foregroundStyle(Theme.accent(for: h))
@@ -104,13 +104,6 @@ struct MacMainView: View {
         .help(h.title)
         .tag(MacDestination.habit(h.uid))
         .contextMenu { MacHabitMenu(habit: h, onArchive: { archiving = h }) }
-    }
-
-    /// Identity statements all open the same way ("I am someone who…"), which
-    /// truncates every habit in a sidebar to the same words. Drop the opening
-    /// so what's left is what makes each one different.
-    static func shortName(_ title: String) -> String {
-        TodayState.shortName(title)
     }
 
     @ViewBuilder private var detail: some View {

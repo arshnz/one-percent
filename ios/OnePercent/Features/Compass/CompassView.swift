@@ -8,7 +8,6 @@ import SwiftData
 struct CompassView: View {
     @Environment(\.modelContext) private var ctx
     @Environment(Toasts.self) private var toasts
-    @Environment(AppRouter.self) private var router
     @Query private var profiles: [Profile]
     @Query(sort: \Goal.createdAt) private var goals: [Goal]
     @Query(filter: #Predicate<Habit> { $0.archivedAt == nil }, sort: \Habit.createdAt) private var habits: [Habit]
@@ -947,5 +946,24 @@ enum CompassAISlot {
 
     @MainActor @ViewBuilder static func make() -> some View {
         if let f = factory { f() }
+    }
+}
+
+private struct SectionCard<Content: View>: View {
+    let title: String
+    let icon: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.ui(12))
+                Eyebrow(title, color: Theme.ink2)
+            }
+            content
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
     }
 }

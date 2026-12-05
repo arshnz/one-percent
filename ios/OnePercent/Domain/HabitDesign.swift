@@ -59,9 +59,6 @@ struct HabitDraft {
     var sectionNotes: [String: String] = [:]
     /// Locked steps 2..N of the ladder (phase 1 lives in the fields above).
     var extraPhases: [LadderStep] = []
-    /// Kept for backwards compatibility with older form checks; defaults true
-    /// so creating a habit isn't blocked by a mandatory checkbox.
-    var confirmedQuick = true
     /// The sentence's optional amount has been asked for (filled or skipped),
     /// so its "(how much?)" slot no longer shows. Never saved.
     var amountSettled = false
@@ -124,7 +121,6 @@ struct HabitDraft {
         extraPhases = h.sortedPhases.filter { $0.status == "locked" }.map {
             LadderStep(uid: $0.uid, targetText: $0.targetText, definitionOfDone: $0.definitionOfDone ?? "", targetCount: $0.targetCount, dailyLimit: $0.dailyLimit ?? 0)
         }
-        confirmedQuick = true
     }
 }
 
@@ -170,16 +166,12 @@ enum HabitDesign {
     }
 
     /// The Architect's save gate.
-    /// The 2-minute version is optional in the Architect (the fail-safe vote
-    /// works without it); `requireFailSafe` keeps the original web rule for the
-    /// golden tests.
-    static func isValid(_ d: HabitDraft, editing: Habit?, liveCount: Int, requireFailSafe: Bool = true) -> Bool {
+    static func isValid(_ d: HabitDraft, editing: Habit?, liveCount: Int) -> Bool {
         let needsTarget = editing == nil || editingPhase(editing!) != nil
-        return !d.title.trimmed.isEmpty && cueValid(d) && (!requireFailSafe || !d.failSafeAction.trimmed.isEmpty)
+        return !d.title.trimmed.isEmpty && cueValid(d)
             && (!needsTarget || (!d.targetText.trimmed.isEmpty && d.targetCount >= 0))
             && d.extraPhases.allSatisfy { !$0.targetText.trimmed.isEmpty && $0.targetCount > 0 }
             && (d.scheduleType == "weekly" || !d.days.isEmpty)
-            && d.confirmedQuick
             && (editing != nil || liveCount < maxHabits)
     }
 

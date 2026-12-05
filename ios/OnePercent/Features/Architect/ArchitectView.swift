@@ -53,7 +53,7 @@ struct ArchitectView: View {
     private var activeGoals: [Goal] { goals.filter { $0.status == "active" } }
     private var atCap: Bool { editing == nil && live.count >= HabitDesign.maxHabits }
     private var valid: Bool {
-        HabitDesign.isValid(finished(d), editing: editing, liveCount: live.count, requireFailSafe: false) && sentenceMissing.isEmpty
+        HabitDesign.isValid(finished(d), editing: editing, liveCount: live.count) && sentenceMissing.isEmpty
     }
 
     /// The draft as it will be saved: the action starts with a capital (the
@@ -103,12 +103,12 @@ struct ArchitectView: View {
             if let h = editing {
                 let last = h.sortedPhases.last
                 NextPhaseSheet(
-                    habitTitle: h.title, action: h.action, nextPhaseNumber: (last?.phaseNumber ?? 1) + 1,
+                    habitTitle: h.title, action: h.action,
                     taper: h.kind == "break" && h.breakMode == "taper",
                     initialDailyLimit: max(0, (last?.dailyLimit ?? 1) - 1),
-                    onSave: { target, done, count, limit in
+                    onSave: { target, count, limit in
                         do {
-                            try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, dailyLimit: limit, ctx: ctx)
+                            try DailyLoop.addPhase(h, targetText: target, definitionOfDone: nil, targetCount: count, dailyLimit: limit, ctx: ctx)
                             d = HabitDraft(h)
                             toasts.show("Next phase set — onward.")
                             showNextPhase = false
@@ -626,7 +626,7 @@ struct ArchitectView: View {
             .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
 
             if showFineTune {
-                section(breaking ? "Your why" : "Your why") {
+                section("Your why") {
                     TextField(breaking ? "What life are you voting for by quitting?" : "Why does this matter?", text: $d.whyText, axis: .vertical)
                         .lineLimit(2...).inputBox()
                 }
@@ -1386,27 +1386,6 @@ extension View {
 }
 
 // MARK: - Form pieces
-
-struct SectionCard<Content: View>: View {
-    var title: String?
-    var icon: String?
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let title {
-                HStack(spacing: 6) {
-                    if let icon { Image(systemName: icon).font(.ui(12)) }
-                    Eyebrow(title, color: Theme.ink2)
-                }
-            }
-            content
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-    }
-}
 
 struct Field<Content: View>: View {
     let label: String

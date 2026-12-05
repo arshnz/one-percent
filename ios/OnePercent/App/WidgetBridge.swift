@@ -32,7 +32,6 @@ enum WidgetBridge {
                 action: action,
                 accent: WidgetSnapshot.accentHex(uid: h.uid, isBreak: h.kind == "break"),
                 isAnchor: h.isAnchor,
-                isBreak: h.kind == "break",
                 isTaper: h.kind == "break" && h.breakMode == "taper",
                 status: item.todayLog?.status,
                 days: days,

@@ -532,7 +532,7 @@ struct HabitCardView: View {
                 Text(breaking ? "Feeling the urge and holding is the vote. The 2-minute resist always counts." : "Showing up is the vote. The 2-minute version never scales away.")
                     .font(.ui(12.5)).foregroundStyle(Theme.accent).padding(.bottom, 16)
             } else if let finishLine {
-                Text("\(breaking ? "Clean when" : "Done when") \(finishLine)").font(.ui(12.5)).foregroundStyle(Theme.muted).padding(.bottom, 16)
+                Text("Clean when \(finishLine)").font(.ui(12.5)).foregroundStyle(Theme.muted).padding(.bottom, 16)
             } else {
                 Spacer().frame(height: 12)
             }
@@ -585,7 +585,7 @@ struct HabitCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(h.checkQuestion?.trimmed.nonEmpty ?? target).font(.ui(16.5, weight: .semibold)).foregroundStyle(Theme.ink).padding(.bottom, 4)
             if let finishLine {
-                Text("\(breaking ? "Clean when" : "Yes when") \(finishLine)").font(.ui(12.5)).foregroundStyle(Theme.muted)
+                Text("Clean when \(finishLine)").font(.ui(12.5)).foregroundStyle(Theme.muted)
             }
             HStack(spacing: 8) {
                 Button { complete() } label: { Label("Yes", systemImage: "checkmark") }.buttonStyle(PrimaryButtonStyle())
@@ -675,10 +675,10 @@ struct HabitCardView: View {
             )
         case .nextPhase:
             NextPhaseSheet(
-                habitTitle: h.title, action: h.action, nextPhaseNumber: (item.phase?.phaseNumber ?? 1) + 1,
+                habitTitle: h.title, action: h.action,
                 taper: taper, initialDailyLimit: max(0, (item.phase?.dailyLimit ?? 1) - 1),
-                onSave: { target, done, count, limit in
-                    if write({ try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, dailyLimit: limit, ctx: ctx) }) {
+                onSave: { target, count, limit in
+                    if write({ try DailyLoop.addPhase(h, targetText: target, definitionOfDone: nil, targetCount: count, dailyLimit: limit, ctx: ctx) }) {
                         toasts.show("Next phase set — onward.")
                         sheet = nil
                     }
