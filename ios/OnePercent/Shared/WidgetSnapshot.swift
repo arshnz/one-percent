@@ -226,7 +226,12 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
     }
 
     /// The app's per-habit colour (Theme.accent(for:)), as a hex the widget can draw.
-    static func accentHex(uid: String, isBreak: Bool) -> UInt32 {
+    static func accentHex(uid: String, isBreak: Bool, accentColor: String? = nil) -> UInt32 {
+        let named: [String: UInt32] = [
+            "slate": 0x5B7F95, "taupe": 0x8B6E4E, "sage": 0x6B8F71, "plum": 0x9B7EA4,
+            "terracotta": 0xC2855A, "teal": 0x7A9EA0, "indigo": 0x5C6BC0, "rose": 0xA86B74,
+        ]
+        if let key = accentColor, let hex = named[key] { return hex }
         if isBreak { return 0x5C6BC0 }
         let palette: [UInt32] = [0x5B7F95, 0x8B6E4E, 0x6B8F71, 0x9B7EA4, 0xC2855A, 0x7A9EA0]
         var hash: Int32 = 0

@@ -82,6 +82,7 @@ struct WebExport: Decodable {
         let healthWorkoutType: String?
         let healthDeclined: String?
         let isAnchor: Bool?
+        let accentColor: String?
         let masteredAt: Date?
         let setbackPlans: String
         let systemFocusConfirmed: Bool

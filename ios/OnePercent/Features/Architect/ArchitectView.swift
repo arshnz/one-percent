@@ -626,6 +626,7 @@ struct ArchitectView: View {
             .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
 
             if showFineTune {
+                accentColourPicker
                 section("Your why") {
                     TextField(breaking ? "What life are you voting for by quitting?" : "Why does this matter?", text: $d.whyText, axis: .vertical)
                         .lineLimit(2...).inputBox()
@@ -733,6 +734,57 @@ struct ArchitectView: View {
     private func stepPreview(_ amount: String) -> String? {
         guard let phrase = TodayState.amountPhrase(amount), let a = d.action.trimmed.nonEmpty else { return nil }
         return "I will \(a.prefix(1).lowercased() + a.dropFirst())\(phrase)"
+    }
+
+    private var accentColourPicker: some View {
+        let autoSwatch: Theme.HabitSwatch = {
+            if let h = editing { return Theme.defaultSwatch(for: h) }
+            let id = breaking ? "indigo" : Theme.nextUnusedSwatch(avoiding: live)
+            return Theme.swatch(for: id) ?? Theme.habitSwatches[0]
+        }()
+        let activeId = d.accentColor ?? autoSwatch.id
+        let activeName = Theme.swatch(for: d.accentColor)?.name ?? "Auto · \(autoSwatch.name)"
+
+        return section("Colour") {
+            HStack(spacing: 4) {
+                ForEach(Theme.habitSwatches) { sw in
+                    let picked = activeId == sw.id
+                    Button {
+                        d.accentColor = (d.accentColor == sw.id) ? nil : sw.id
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(sw.color)
+                                .frame(width: 28, height: 28)
+                            if picked {
+                                Circle()
+                                    .strokeBorder(Theme.ink, lineWidth: 2)
+                                    .frame(width: 34, height: 34)
+                                Image(systemName: "checkmark")
+                                    .font(.ui(11, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(sw.name)
+                    .accessibilityAddTraits(picked ? .isSelected : [])
+                }
+            }
+            HStack {
+                Text(activeName)
+                    .font(.ui(12))
+                    .foregroundStyle(Theme.faint)
+                Spacer()
+                if d.accentColor != nil {
+                    Button("Reset to auto") { d.accentColor = nil }
+                        .font(.ui(12, weight: .medium))
+                        .foregroundStyle(Theme.ink2)
+                }
+            }
+        }
     }
 
     private var setbackPlans: some View {
@@ -859,7 +911,7 @@ struct ArchitectView: View {
             x.failSafeAction, x.celebration, x.temptationBundle, x.avoidTrigger, x.replacementAction, x.frictionDevice,
             x.scheduleType, "\(x.days)", "\(x.timesPerWeek)", "\(x.targetCount)", "\(x.dailyLimit)",
             x.reminderTime, "\(x.reminderEnabled)", x.healthMetric, "\(x.healthThreshold)", x.healthWorkoutType,
-            x.goal?.uid ?? "", "\(x.setbacks)", "\(x.extraPhases.map { "\($0.targetText)|\($0.targetCount)|\($0.dailyLimit)" })",
+            x.accentColor ?? "", x.goal?.uid ?? "", "\(x.setbacks)", "\(x.extraPhases.map { "\($0.targetText)|\($0.targetCount)|\($0.dailyLimit)" })",
         ].joined(separator: "§")
     }
 
@@ -912,6 +964,9 @@ struct ArchitectView: View {
                 try HabitDesign.update(h, with: out, removedPhaseUids: removed, ctx: ctx)
                 toasts.show("Habit updated.")
             } else {
+                if out.accentColor == nil && !out.breaking {
+                    out.accentColor = Theme.nextUnusedSwatch(avoiding: live)
+                }
                 try HabitDesign.create(out, ctx: ctx)
                 toasts.show("Habit created. Time to vote.", icon: "checkmark.circle.fill")
             }

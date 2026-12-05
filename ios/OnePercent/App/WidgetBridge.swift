@@ -31,7 +31,7 @@ enum WidgetBridge {
                 title: title,
                 action: action,
                 cueLabel: Self.cueLabel(for: h),
-                accent: WidgetSnapshot.accentHex(uid: h.uid, isBreak: h.kind == "break"),
+                accent: WidgetSnapshot.accentHex(uid: h.uid, isBreak: h.kind == "break", accentColor: h.accentColor),
                 isAnchor: h.isAnchor,
                 isTaper: h.kind == "break" && h.breakMode == "taper",
                 status: item.todayLog?.status,

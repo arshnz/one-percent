@@ -110,6 +110,7 @@ enum Importer {
                 habit.systemFocusConfirmed = h.systemFocusConfirmed
                 habit.sectionNotes = h.sectionNotes
                 habit.isAnchor = h.isAnchor ?? false
+                habit.accentColor = h.accentColor
                 habit.masteredAt = h.masteredAt
                 habit.pausedAt = h.pausedAt
                 habit.archivedAt = h.archivedAt

@@ -130,6 +130,8 @@ import SwiftData
     /// days. Pinned above everything else on Today. Not to be confused with
     /// `anchorRoutine`, the habit-stacking cue ("After I…").
     var isAnchor: Bool = false
+    /// Curated swatch key from Theme.habitSwatches ("sage", "slate", ...), or nil for automatic.
+    var accentColor: String?
     var pausedAt: Date?
     var archivedAt: Date?
     /// In the Hall of Fame: mastered and retired from Today. Always set

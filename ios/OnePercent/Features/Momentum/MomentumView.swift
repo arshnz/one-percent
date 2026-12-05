@@ -53,7 +53,7 @@ struct MomentumView: View {
         h.combine(tz)
         for l in logs { h.combine(l.date); h.combine(l.status); h.combine(l.missReasons) }
         for p in phases { h.combine(p.status) }
-        for x in habits { h.combine(x.pausedAt); h.combine(x.archivedAt); h.combine(x.scheduleDays); h.combine(x.scheduleType); h.combine(x.timesPerWeek); h.combine(x.setbackPlans) }
+        for x in habits { h.combine(x.pausedAt); h.combine(x.archivedAt); h.combine(x.scheduleDays); h.combine(x.scheduleType); h.combine(x.timesPerWeek); h.combine(x.setbackPlans); h.combine(x.accentColor) }
         for c in checkIns { h.combine(c.weekOf); h.combine(c.rating) }
         return h.finalize()
     }

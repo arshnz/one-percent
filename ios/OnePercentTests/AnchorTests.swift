@@ -402,4 +402,29 @@ import Testing
         #expect(nextDay.progress.total == 2)
         #expect(nextDay.nextOpen?.uid == "early")
     }
+
+    @Test func customAccentColorFlowsToWidgetAndBackup() throws {
+        let now = Date()
+        let h1 = habit("Meditate", created: now)
+        h1.accentColor = "slate"
+        let h2 = habit("Read", created: now)
+        h2.accentColor = "rose"
+        try ctx.save()
+
+        // Widget uses the explicit curated swatch hex instead of hashing uid.
+        #expect(WidgetSnapshot.accentHex(uid: h2.uid, isBreak: false, accentColor: h2.accentColor) == 0xA86B74)
+        // Auto-picker avoids colours already taken by live habits.
+        let picked = Theme.nextUnusedSwatch(avoiding: [h1, h2])
+        #expect(picked != "slate" && picked != "rose")
+
+        // Round-trip through JSON backup preserves accentColor.
+        let exported = try Exporter.run(ctx)
+        let container2 = try ModelContainer(
+            for: Schema(AppSchema.models),
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        )
+        _ = try Importer.run(exported, into: container2.mainContext)
+        let restored = try container2.mainContext.fetch(FetchDescriptor<Habit>())
+        #expect(restored.first { $0.title == "Read" }?.accentColor == "rose")
+    }
 }

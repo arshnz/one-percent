@@ -32,6 +32,8 @@ struct HabitDraft {
     var action = ""
     var whyText = ""
     var whyImageData: Data?
+    /// Curated swatch key ("sage", "slate", ...), or nil for automatic.
+    var accentColor: String? = nil
     var cueType = "habit_stack"
     var anchorRoutine = ""
     var cueTime = ""
@@ -87,6 +89,7 @@ struct HabitDraft {
         action = h.action ?? ""
         whyText = h.whyText ?? ""
         whyImageData = h.whyImageData
+        accentColor = h.accentColor
         cueType = h.cueType
         anchorRoutine = h.anchorRoutine ?? ""
         cueTime = h.cueTime ?? ""
@@ -200,6 +203,7 @@ enum HabitDesign {
         h.action = clean(d.action)
         h.whyText = clean(d.whyText)
         h.whyImageData = d.whyImageData
+        h.accentColor = d.accentColor?.trimmed.nonEmpty
         h.cueType = d.cueType
         h.anchorRoutine = d.cueType == "habit_stack" ? d.anchorRoutine.trimmed : nil
         h.cueTime = d.cueType == "time" ? d.cueTime.trimmed : nil

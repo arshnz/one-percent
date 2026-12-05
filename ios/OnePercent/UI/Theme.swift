@@ -63,18 +63,54 @@ enum Theme {
     static let pausedInk = dynamic(0x5B4B86, 0xB8ABDF)
     static let pausedBg = dynamic(0xEFEAF7, 0x2B2539)
 
-    /// Deterministic per-habit accent — the same id always gets the same colour.
-    static let habitPalette: [Color] = [
-        Color(hex: 0x5B7F95), Color(hex: 0x8B6E4E), Color(hex: 0x6B8F71),
-        Color(hex: 0x9B7EA4), Color(hex: 0xC2855A), Color(hex: 0x7A9EA0),
+    struct HabitSwatch: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let hex: UInt32
+        var color: Color { Color(hex: hex) }
+    }
+
+    /// Curated muted editorial palette. The first six match the original
+    /// deterministic web palette so habits without a custom colour stay unchanged.
+    static let habitSwatches: [HabitSwatch] = [
+        HabitSwatch(id: "slate", name: "Slate", hex: 0x5B7F95),
+        HabitSwatch(id: "taupe", name: "Taupe", hex: 0x8B6E4E),
+        HabitSwatch(id: "sage", name: "Sage", hex: 0x6B8F71),
+        HabitSwatch(id: "plum", name: "Plum", hex: 0x9B7EA4),
+        HabitSwatch(id: "terracotta", name: "Terracotta", hex: 0xC2855A),
+        HabitSwatch(id: "teal", name: "Teal", hex: 0x7A9EA0),
+        HabitSwatch(id: "indigo", name: "Indigo", hex: 0x5C6BC0),
+        HabitSwatch(id: "rose", name: "Rose", hex: 0xA86B74),
     ]
 
-    static func accent(for h: Habit) -> Color {
-        if h.kind == "break" { return breakAccent }
-        // The web app's string hash, kept so colours carry across.
+    /// Deterministic per-habit accent — the same id always gets the same colour.
+    static let habitPalette: [Color] = habitSwatches.prefix(6).map(\.color)
+
+    static func swatch(for key: String?) -> HabitSwatch? {
+        guard let key else { return nil }
+        return habitSwatches.first { $0.id == key }
+    }
+
+    /// The colour key this habit uses automatically if no custom swatch is picked.
+    static func defaultSwatch(for h: Habit) -> HabitSwatch {
+        if h.kind == "break" { return habitSwatches[6] }
         var hash: Int32 = 0
         for u in h.uid.utf16 { hash = (hash &<< 5) &- hash &+ Int32(u) }
-        return habitPalette[Int(abs(Int64(hash)) % Int64(habitPalette.count))]
+        return habitSwatches[Int(abs(Int64(hash)) % 6)]
+    }
+
+    /// Picks the first curated build swatch not already used by any live habit,
+    /// avoiding colour collisions when adding a new habit.
+    static func nextUnusedSwatch(avoiding live: [Habit]) -> String {
+        let used = Set(live.map { h in h.accentColor ?? defaultSwatch(for: h).id })
+        let candidates = habitSwatches.filter { $0.id != "indigo" }
+        return (candidates.first { !used.contains($0.id) } ?? candidates[live.count % candidates.count]).id
+    }
+
+    static func accent(for h: Habit) -> Color {
+        if let custom = swatch(for: h.accentColor) { return custom.color }
+        if h.kind == "break" { return breakAccent }
+        return defaultSwatch(for: h).color
     }
 
     // Nonisolated on purpose: SwiftUI resolves dynamic colours on its render
