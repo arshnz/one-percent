@@ -23,6 +23,8 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         let title: String
         /// The concrete action — the current phase's target, else the title.
         let action: String
+        /// Formatted alarm/cue time (e.g. "6:30 am"), when scheduled at a clock time.
+        let cueLabel: String?
         let accent: UInt32
         let isAnchor: Bool
         /// Taper habits need a numeric count, so tapping them opens the app.
@@ -41,17 +43,17 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         var done: Bool { status == "target" || status == "failsafe" }
 
         init(
-            uid: String, title: String, action: String, accent: UInt32,
+            uid: String, title: String, action: String, cueLabel: String? = nil, accent: UInt32,
             isAnchor: Bool, isTaper: Bool = false, status: String?,
             days: [Int]?, optionalToday: Bool, offToday: Bool
         ) {
-            self.uid = uid; self.title = title; self.action = action; self.accent = accent
+            self.uid = uid; self.title = title; self.action = action; self.cueLabel = cueLabel; self.accent = accent
             self.isAnchor = isAnchor; self.isTaper = isTaper
             self.status = status; self.days = days; self.optionalToday = optionalToday; self.offToday = offToday
         }
 
         enum CodingKeys: String, CodingKey {
-            case uid, title, action, accent, isAnchor, isTaper, status, days, optionalToday, offToday
+            case uid, title, action, cueLabel, accent, isAnchor, isTaper, status, days, optionalToday, offToday
         }
 
         init(from decoder: Decoder) throws {
@@ -59,6 +61,7 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
             uid = try c.decode(String.self, forKey: .uid)
             title = try c.decode(String.self, forKey: .title)
             action = try c.decode(String.self, forKey: .action)
+            cueLabel = try c.decodeIfPresent(String.self, forKey: .cueLabel)
             accent = try c.decode(UInt32.self, forKey: .accent)
             isAnchor = try c.decode(Bool.self, forKey: .isAnchor)
             isTaper = try c.decodeIfPresent(Bool.self, forKey: .isTaper) ?? false
@@ -163,14 +166,14 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
             let optToday = sameDay ? r.optionalToday : (r.days == nil)
             let offToday = sameDay ? r.offToday : (r.days.map { !$0.contains(weekday) } ?? false)
             guard r.uid == uid && !r.isTaper else {
-                return Row(uid: r.uid, title: r.title, action: r.action, accent: r.accent,
+                return Row(uid: r.uid, title: r.title, action: r.action, cueLabel: r.cueLabel, accent: r.accent,
                            isAnchor: r.isAnchor, isTaper: r.isTaper,
                            status: currentStatus, days: r.days, optionalToday: optToday, offToday: offToday)
             }
             let wasDone = currentStatus == "target" || currentStatus == "failsafe"
             let nextStatus: String? = wasDone ? nil : "target"
             emitted = WidgetPendingVote(uid: uid, date: today, status: nextStatus, timestamp: now)
-            return Row(uid: r.uid, title: r.title, action: r.action, accent: r.accent,
+            return Row(uid: r.uid, title: r.title, action: r.action, cueLabel: r.cueLabel, accent: r.accent,
                        isAnchor: r.isAnchor, isTaper: r.isTaper,
                        status: nextStatus, days: r.days, optionalToday: optToday, offToday: offToday)
         }
@@ -182,6 +185,15 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
     struct Day: Equatable {
         let rows: [Row]
         let votesLeft: Int
+
+        /// Progress across due habits (falling back to all visible rows if every habit is optional today).
+        var progress: (done: Int, total: Int) {
+            let due = rows.filter { !$0.optionalToday && !$0.offToday }
+            let base = due.isEmpty ? rows : due
+            return (base.filter(\.done).count, base.count)
+        }
+
+        var nextOpen: Row? { rows.first { !$0.done } }
     }
 
     /// What `now` looks like. On the day it was written, exactly that. On a
@@ -199,11 +211,11 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = tz
         let weekday = cal.component(.weekday, from: now) - 1
+        // Preserve the snapshot's chronological cue/reminder order across midnight.
         let due = rows.filter { $0.days.map { $0.contains(weekday) } ?? true }
-            .map { Row(uid: $0.uid, title: $0.title, action: $0.action, accent: $0.accent, isAnchor: $0.isAnchor,
+            .map { Row(uid: $0.uid, title: $0.title, action: $0.action, cueLabel: $0.cueLabel, accent: $0.accent, isAnchor: $0.isAnchor,
                        isTaper: $0.isTaper, status: nil, days: $0.days, optionalToday: $0.days == nil, offToday: false) }
-        let ordered = due.filter(\.isAnchor) + due.filter { !$0.isAnchor }
-        return Day(rows: ordered, votesLeft: ordered.filter { !$0.optionalToday }.count)
+        return Day(rows: due, votesLeft: due.filter { !$0.optionalToday }.count)
     }
 
     static func iso(_ d: Date, tz: TimeZone) -> String {

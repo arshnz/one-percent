@@ -30,6 +30,7 @@ enum WidgetBridge {
                 uid: h.uid,
                 title: title,
                 action: action,
+                cueLabel: Self.cueLabel(for: h),
                 accent: WidgetSnapshot.accentHex(uid: h.uid, isBreak: h.kind == "break"),
                 isAnchor: h.isAnchor,
                 isTaper: h.kind == "break" && h.breakMode == "taper",
@@ -40,6 +41,22 @@ enum WidgetBridge {
             )
         }
         return WidgetSnapshot(date: p.date, timezone: tz, rows: rows)
+    }
+
+    /// Short clock time (e.g. "6:30 am") from the habit's reminder or time cue.
+    static func cueLabel(for h: Habit) -> String? {
+        let raw: String? = {
+            if h.reminderEnabled, let rt = h.reminderTime?.trimmed.nonEmpty { return rt }
+            if h.cueType == "time", let ct = h.cueTime?.trimmed.nonEmpty { return ct }
+            return nil
+        }()
+        guard let raw else { return nil }
+        let parts = raw.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return raw }
+        let (h24, m) = (parts[0], parts[1])
+        let period = h24 >= 12 ? "pm" : "am"
+        let h12 = h24 % 12 == 0 ? 12 : h24 % 12
+        return m == 0 ? "\(h12) \(period)" : String(format: "%d:%02d %@", h12, m, period)
     }
 
     static func publish(_ p: TodayPayload, tz: String) {

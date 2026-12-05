@@ -125,13 +125,18 @@ struct MomentumView: View {
     // MARK: Main Surface (Simple Stats + Heatmaps)
 
     @ViewBuilder private func content(_ data: MomentumData) -> some View {
+        let hasMastered = habits.contains { $0.masteredAt != nil }
         if data.habitCount == 0 {
             empty
             HallOfFameSection()
         } else {
             statStrip(data)
 
-            HallOfFameSection()
+            quickAccessRow
+
+            if hasMastered {
+                HallOfFameSection()
+            }
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center) {
@@ -152,7 +157,7 @@ struct MomentumView: View {
                 #if os(macOS)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
                     ForEach(data.trajectory) { t in
-                        CompactHeatmapCard(t: t, rangeDays: rangeDays) {
+                        CompactHeatmapCard(t: t, rangeDays: rangeDays, rangeLabel: Self.rangeLabel(rangeDays)) {
                             selectedHabitUid = HabitSelection(uid: t.habit.uid)
                         }
                     }
@@ -160,14 +165,102 @@ struct MomentumView: View {
                 #else
                 VStack(spacing: 12) {
                     ForEach(data.trajectory) { t in
-                        CompactHeatmapCard(t: t, rangeDays: rangeDays) {
+                        CompactHeatmapCard(t: t, rangeDays: rangeDays, rangeLabel: Self.rangeLabel(rangeDays)) {
                             selectedHabitUid = HabitSelection(uid: t.habit.uid)
                         }
                     }
                 }
                 #endif
             }
+
+            if !hasMastered {
+                HallOfFameSection()
+            }
         }
+    }
+
+    private static func rangeLabel(_ days: Int) -> String {
+        ranges.first { $0.1 == days }?.0 ?? "\(days)d"
+    }
+
+    @ViewBuilder private var quickAccessRow: some View {
+        let cachedInsights = JSONText.strings(profiles.first?.momentumInsights)
+        let latestCheckIn = checkIns.first { $0.status != "skipped" } ?? checkIns.first
+        VStack(alignment: .leading, spacing: 10) {
+            if let lead = cachedInsights.first {
+                Button { deepDive = .insights } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "sparkles")
+                            .font(.ui(13, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Eyebrow("What the data says", color: Theme.faint)
+                            Text(lead)
+                                .font(.ui(13.5))
+                                .foregroundStyle(Theme.ink)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.ui(11, weight: .semibold))
+                            .foregroundStyle(Theme.faint)
+                            .padding(.top, 4)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card()
+                }
+                .buttonStyle(.plain)
+            }
+
+            if cachedInsights.isEmpty || latestCheckIn != nil {
+                HStack(spacing: 10) {
+                    if cachedInsights.isEmpty {
+                        quickLinkChip(
+                            icon: "sparkles",
+                            title: "Insights",
+                            detail: "Read my data",
+                            tint: Theme.accent
+                        ) { deepDive = .insights }
+                    }
+                    if let latest = latestCheckIn {
+                        let badge = latest.status == "skipped" ? "Skipped" : latest.rating.map { "\($0)/10" } ?? DateText.shortMonthDay(latest.weekOf)
+                        quickLinkChip(
+                            icon: "calendar.badge.checkmark",
+                            title: "Check-ins",
+                            detail: "\(checkIns.count) · \(badge)",
+                            tint: Theme.green
+                        ) { deepDive = .checkIns }
+                    }
+                }
+            }
+        }
+    }
+
+    private func quickLinkChip(icon: String, title: String, detail: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.ui(13, weight: .semibold))
+                    .foregroundStyle(tint)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.ui(13, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Text(detail).font(.ui(11)).foregroundStyle(Theme.faint).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.ui(10, weight: .semibold))
+                    .foregroundStyle(Theme.faint)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+        }
+        .buttonStyle(.plain)
     }
 
     private func statStrip(_ d: MomentumData) -> some View {
@@ -176,20 +269,28 @@ struct MomentumView: View {
             statTile("Showing up", value: "\(d.consistency.rhythm)%")
             statTile("Votes", value: "\(d.totalVotes)")
             Button { deepDive = .curve } label: {
-                statTile("Compound", value: Compound.format(multiplier), accent: true)
+                statTile("Compound", value: Compound.format(multiplier), accent: true, tappable: true)
             }
             .buttonStyle(.plain)
             .accessibilityHint("Double-tap to open compound curve")
         }
     }
 
-    private func statTile(_ label: String, value: String, accent: Bool = false) -> some View {
+    private func statTile(_ label: String, value: String, accent: Bool = false, tappable: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(caps(label))
-                .font(.ui(10, weight: .semibold))
-                .capsTracking(1.1)
-                .foregroundStyle(Theme.faint)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(caps(label))
+                    .font(.ui(10, weight: .semibold))
+                    .capsTracking(1.1)
+                    .foregroundStyle(Theme.faint)
+                    .lineLimit(1)
+                if tappable {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.ui(9, weight: .bold))
+                        .foregroundStyle(Theme.accent.opacity(0.75))
+                }
+            }
             Text(value)
                 .font(.ui(24, weight: .bold))
                 .monospacedDigit()
@@ -264,6 +365,8 @@ struct MomentumView: View {
             smallStat("Same time of day", icon: "clock", value: d.consistency.anchoring.map { "\($0)%" } ?? "—",
                       hint: d.consistency.anchoring == nil ? "building…" : "steady rhythm")
             smallStat("Bounce-backs", icon: "shield", value: "\(d.totalRecoveries)", hint: "never missed twice")
+            smallStat("Total votes", icon: "checkmark.circle", value: "\(d.totalVotes)",
+                      hint: "across \(d.habitCount) \(d.habitCount == 1 ? "habit" : "habits")")
             smallStat("Top obstacle", icon: "cloud.rain", value: d.topObstacle.map { "\($0.reason) ×\($0.count)" } ?? "—",
                       hint: d.topObstacle == nil ? "none recorded" : "last 30 days")
         }
@@ -300,9 +403,27 @@ struct MomentumView: View {
 private struct CompactHeatmapCard: View {
     let t: MomentumData.HabitTrajectory
     let rangeDays: Int
+    let rangeLabel: String
     let onTap: () -> Void
 
-    private var voteCount: Int { t.contributions.filter { $0.count > 0 }.count }
+    private var totalVotes: Int { t.contributions.filter { $0.count > 0 }.count }
+    private var rangeVotes: Int {
+        let slice = rangeDays >= t.contributions.count ? t.contributions : Array(t.contributions.suffix(rangeDays))
+        return slice.filter { $0.count > 0 }.count
+    }
+
+    private var primaryTitle: String {
+        if let a = t.habit.action?.trimmed.nonEmpty {
+            return a.prefix(1).uppercased() + a.dropFirst()
+        }
+        return TodayState.shortName(t.habit.title)
+    }
+
+    private var identityCaption: String? {
+        guard t.habit.action?.trimmed.nonEmpty != nil else { return nil }
+        let short = TodayState.shortName(t.habit.title)
+        return short.caseInsensitiveCompare(primaryTitle) == .orderedSame ? nil : short
+    }
 
     var body: some View {
         let color = Theme.accent(for: t.habit)
@@ -312,12 +433,20 @@ private struct CompactHeatmapCard: View {
                 HStack(alignment: .center, spacing: 8) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(color)
-                        .frame(width: 3.5, height: 20)
+                        .frame(width: 3.5, height: identityCaption == nil ? 20 : 30)
                         .accessibilityHidden(true)
-                    Text(TodayState.shortName(t.habit.title))
-                        .font(.serif(16.5))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(primaryTitle)
+                            .font(.serif(16.5))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        if let identityCaption {
+                            Text(identityCaption)
+                                .font(.ui(11.5))
+                                .foregroundStyle(Theme.faint)
+                                .lineLimit(1)
+                        }
+                    }
                     Spacer(minLength: 6)
                     Text(t.paused ? "Paused" : "\(t.consistency.rhythm)%")
                         .font(.ui(12, weight: .semibold))
@@ -336,10 +465,16 @@ private struct CompactHeatmapCard: View {
             .buttonStyle(.plain)
             .accessibilityHint("Double-tap for habit stats and full lifetime heatmap")
 
-            ContributionGridView(cells: t.contributions, externalRangeDays: rangeDays)
+            ContributionGridView(cells: t.contributions, externalRangeDays: rangeDays, accent: color)
 
             HStack(spacing: 6) {
-                Text("\(voteCount) \(voteCount == 1 ? "vote" : "votes")")
+                if rangeVotes == totalVotes {
+                    Text("\(totalVotes) \(totalVotes == 1 ? "vote" : "votes")")
+                } else {
+                    Text("\(rangeVotes) in \(rangeLabel)")
+                    Text("·")
+                    Text("\(totalVotes) total")
+                }
                 if let p = activePhase {
                     Text("·")
                     Text("Phase \(p.phaseNumber)")
@@ -366,6 +501,13 @@ private struct HabitMomentumSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    private var sheetTitle: String {
+        if let a = t.habit.action?.trimmed.nonEmpty {
+            return a.prefix(1).uppercased() + a.dropFirst()
+        }
+        return TodayState.shortName(t.habit.title)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -377,13 +519,14 @@ private struct HabitMomentumSheet: View {
                             edit(h)
                         }
                     },
-                    footer: footer
+                    footer: footer,
+                    showHeaderTitle: false
                 )
                 .padding(16)
                 .padding(.bottom, 24)
             }
             .background(Theme.bg)
-            .navigationTitle(TodayState.shortName(t.habit.title))
+            .navigationTitle(sheetTitle)
             .inlineTitle()
             .toolbar {
                 if let onEdit {
@@ -409,13 +552,33 @@ struct HabitMomentumCard: View {
     let t: MomentumData.HabitTrajectory
     let onEdit: ((Habit) -> Void)?
     let footer: AnyView?
+    var showHeaderTitle = true
 
     var body: some View {
         let breaking = t.habit.kind == "break"
         let color = Theme.accent(for: t.habit)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
-                Button { onEdit?(t.habit) } label: {
+                if showHeaderTitle {
+                    Button { onEdit?(t.habit) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if breaking {
+                                Label("Breaking" + (t.habit.breakMode == "taper" ? " · taper" : ""), systemImage: "shield")
+                                    .font(.ui(10, weight: .semibold)).foregroundStyle(Theme.breakAccent)
+                                    .padding(.horizontal, 7).padding(.vertical, 2).background(Theme.breakAccent.opacity(0.08), in: Capsule())
+                            }
+                            Text(TodayState.shortName(t.habit.title))
+                                .font(.ui(15, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onEdit == nil)
+                } else {
                     VStack(alignment: .leading, spacing: 4) {
                         if breaking {
                             Label("Breaking" + (t.habit.breakMode == "taper" ? " · taper" : ""), systemImage: "shield")
@@ -423,16 +586,12 @@ struct HabitMomentumCard: View {
                                 .padding(.horizontal, 7).padding(.vertical, 2).background(Theme.breakAccent.opacity(0.08), in: Capsule())
                         }
                         Text(TodayState.shortName(t.habit.title))
-                            .font(.ui(15, weight: .semibold))
-                            .foregroundStyle(Theme.ink)
+                            .font(.serif(14, italic: true))
+                            .foregroundStyle(Theme.ink2)
                             .multilineTextAlignment(.leading)
-                            .lineLimit(2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .disabled(onEdit == nil)
                 Text(t.paused ? "Paused" : "Showing up \(t.consistency.rhythm)%")
                     .font(.ui(12))
                     .padding(.horizontal, 8).padding(.vertical, 3)
@@ -440,7 +599,7 @@ struct HabitMomentumCard: View {
                     .background(t.paused ? Theme.pausedBg : Theme.panel, in: Capsule())
             }
             Sparkline(habit: t.curveHabit, color: color)
-            ContributionGridView(cells: t.contributions)
+            ContributionGridView(cells: t.contributions, accent: color)
             obstacles
             phaseLadder
             if let footer { footer }

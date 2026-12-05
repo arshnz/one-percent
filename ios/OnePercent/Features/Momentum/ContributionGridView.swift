@@ -1,13 +1,16 @@
 import SwiftUI
 
-// A habit's day-by-day grid. Ink for a vote — the 2-minute fail-safe and a
-// saved miss (skipped, then back the very next day owed) look the same — grey
-// for a rest day, an empty square for a miss.
+// A habit's day-by-day grid. Filled in the habit's own accent colour for a vote
+// (softened slightly for a 2-minute fail-safe or saved miss so you can see the
+// texture while still celebrating every day you showed up), grey for a rest day,
+// and an empty square for a miss.
 struct ContributionGridView: View {
     let cells: [MomentumData.Cell]
     /// When set, the parent owns the range picker so every habit card doesn't
     /// repeat its own segmented control.
     var externalRangeDays: Int? = nil
+    /// Fill colour for completed days; defaults to neutral ink.
+    var accent: Color = Theme.ink
 
     @State private var rangeDays = 30
     @State private var selected: MomentumData.Cell?
@@ -37,7 +40,7 @@ struct ContributionGridView: View {
                     .accessibilityLabel("Show full lifetime activity")
                 }
             }
-            GridBody(cells: shown, selected: $selected, exposeCells: false)
+            GridBody(cells: shown, accent: accent, selected: $selected, exposeCells: false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Self.summary(shown))
             if let c = selected { Text(Self.describe(c)).font(.ui(12)).foregroundStyle(Theme.ink2).transition(.opacity) }
@@ -49,7 +52,7 @@ struct ContributionGridView: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        GridBody(cells: cells, selected: $selected, exposeCells: true)
+                        GridBody(cells: cells, accent: accent, selected: $selected, exposeCells: true)
                         if let c = selected {
                             Text(Self.describe(c))
                                 .font(.ui(13, weight: .medium))
@@ -62,9 +65,9 @@ struct ContributionGridView: View {
                     }
                     .padding()
                 }
-                    .navigationTitle("Full lifetime activity")
-                    .inlineTitle()
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { expanded = false } } }
+                .navigationTitle("Full lifetime activity")
+                .inlineTitle()
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { expanded = false } } }
             }
             .presentationDetents([.medium, .large])
             .macSheet(width: 720, height: 520)
@@ -92,11 +95,13 @@ struct ContributionGridView: View {
 
 private struct GridBody: View {
     let cells: [MomentumData.Cell]
+    let accent: Color
     @Binding var selected: MomentumData.Cell?
     let exposeCells: Bool
 
     private let size: CGFloat = 14
     private let gap: CGFloat = 2
+    private let monthRowHeight: CGFloat = 13
 
     /// Columns of weeks, Sunday on top; the first week padded so rows line up.
     private var weeks: [[MomentumData.Cell?]] {
@@ -111,23 +116,70 @@ private struct GridBody: View {
         return out
     }
 
+    /// Short month labels ("Oct", "Nov") positioned on the first column of each month,
+    /// skipping the leading column if the next month starts too close to prevent overlap.
+    private func monthLabels(for weeks: [[MomentumData.Cell?]]) -> [Int: String] {
+        guard weeks.count >= 4 else { return [:] }
+        var changes: [(Int, String)] = []
+        var prevYM: String?
+        for (wi, week) in weeks.enumerated() {
+            guard let first = week.compactMap({ $0 }).first else { continue }
+            let ym = String(first.date.prefix(7))
+            if ym != prevYM {
+                changes.append((wi, DateText.formatted(first.date, "MMM")))
+                prevYM = ym
+            }
+        }
+        var labels: [Int: String] = [:]
+        var lastPlaced = -10
+        for (idx, item) in changes.enumerated() {
+            let (wi, text) = item
+            // If the very first month is only 1–2 weeks wide before the next month starts, skip it so labels never collide.
+            if idx == 0, changes.count > 1, changes[1].0 - wi < 3 { continue }
+            if wi - lastPlaced >= 3 {
+                labels[wi] = text
+                lastPlaced = wi
+            }
+        }
+        return labels
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
+        let weekCols = weeks
+        let labels = monthLabels(for: weekCols)
+        let showMonths = !labels.isEmpty
+
+        return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: gap) {
                     VStack(spacing: gap) {
+                        if showMonths {
+                            Color.clear.frame(width: 12, height: monthRowHeight)
+                        }
                         ForEach(0..<7, id: \.self) { i in
                             Text(i % 2 == 1 ? ["S", "M", "T", "W", "T", "F", "S"][i] : "")
                                 .font(.ui(8)).foregroundStyle(Theme.faint).frame(width: 12, height: size)
                         }
                     }
-                    ForEach(Array(weeks.enumerated()), id: \.offset) { wi, week in
-                        VStack(spacing: gap) {
+                    ForEach(Array(weekCols.enumerated()), id: \.offset) { wi, week in
+                        VStack(alignment: .leading, spacing: gap) {
+                            if showMonths {
+                                Color.clear
+                                    .frame(width: size, height: monthRowHeight)
+                                    .overlay(alignment: .leading) {
+                                        if let m = labels[wi] {
+                                            Text(m)
+                                                .font(.ui(9, weight: .medium))
+                                                .foregroundStyle(Theme.faint)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                        }
+                                    }
+                            }
                             ForEach(0..<week.count, id: \.self) { di in
                                 if let c = week[di] {
                                     cell(c)
                                         .onTapGesture { selected = selected?.date == c.date ? nil : c }
-                                        .overlay { if selected?.date == c.date { RoundedRectangle(cornerRadius: 3).stroke(Theme.accent, lineWidth: 1.5) } }
+                                        .overlay { if selected?.date == c.date { RoundedRectangle(cornerRadius: 3).stroke(Theme.ink, lineWidth: 1.5) } }
                                         .accessibilityLabel(exposeCells ? ContributionGridView.describe(c) : "")
                                         .accessibilityAddTraits(exposeCells ? .isButton : [])
                                 } else {
@@ -139,16 +191,18 @@ private struct GridBody: View {
                     }
                 }
             }
-            .onAppear { proxy.scrollTo(weeks.count - 1, anchor: .trailing) }
-            .onChange(of: cells.count) { proxy.scrollTo(weeks.count - 1, anchor: .trailing) }
+            .onAppear { proxy.scrollTo(weekCols.count - 1, anchor: .trailing) }
+            .onChange(of: cells.count) { proxy.scrollTo(weekCols.count - 1, anchor: .trailing) }
         }
         .sensoryFeedback(.selection, trigger: selected?.date)
     }
 
     @ViewBuilder private func cell(_ c: MomentumData.Cell) -> some View {
         let shape = RoundedRectangle(cornerRadius: 3, style: .continuous)
-        if c.count > 0 || c.wasSavedMiss {
-            shape.fill(Theme.ink).frame(width: size, height: size)
+        if c.count > 0 && c.status != "failsafe" {
+            shape.fill(accent).frame(width: size, height: size)
+        } else if c.status == "failsafe" || c.wasSavedMiss {
+            shape.fill(accent.opacity(0.5)).frame(width: size, height: size)
         } else if !c.scheduled {
             shape.fill(Theme.rest).frame(width: size, height: size)
         } else {
@@ -162,6 +216,7 @@ struct GridLegend: View {
     var body: some View {
         FlowLayout(spacing: 12) {
             item("Done") { RoundedRectangle(cornerRadius: 2).fill(Theme.ink) }
+            item("Fail-safe / saved") { RoundedRectangle(cornerRadius: 2).fill(Theme.ink.opacity(0.45)) }
             item("Rest day") { RoundedRectangle(cornerRadius: 2).fill(Theme.rest) }
             item("Miss") { RoundedRectangle(cornerRadius: 2).fill(Theme.card).overlay(RoundedRectangle(cornerRadius: 2).stroke(Theme.line)) }
         }

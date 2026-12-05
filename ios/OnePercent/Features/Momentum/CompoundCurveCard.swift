@@ -25,7 +25,7 @@ struct CompoundCurveCard: View {
         let progressDays: Double
         let activeDays: Int
         let projWeeks: Int
-        let markers: [(day: Int, value: Double)]
+        let markers: [(day: Int, value: Double, label: String)]
         var histDays: Int { actual.count }
         var current: Double { actual.last?.value ?? 1 }
     }
@@ -43,11 +43,12 @@ struct CompoundCurveCard: View {
         let starting = data.totalVotes == 0
         let promise = starting && weekly > 0 ? Compound.project(from: 0, perWeek: Double(weekly), weeks: projWeeks) : nil
         let index = Dictionary(actual.enumerated().map { ($1.date, $0) }, uniquingKeysWith: { a, _ in a })
-        var markers: [(Int, Double)] = []
+        var markers: [(Int, Double, String)] = []
         for t in data.trajectory {
+            let name = t.habit.action?.trimmed.nonEmpty.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? TodayState.shortName(t.habit.title)
             for p in t.phases {
                 guard let g = p.graduatedAt, let i = index[LocalDate.of(g, tz: "UTC")] else { continue }
-                markers.append((i, actual[i].value))
+                markers.append((i, actual[i].value, "\(name) · Phase \(p.phaseNumber) graduated"))
             }
         }
         return Model(
@@ -164,7 +165,9 @@ struct CompoundCurveCard: View {
         let today = m.histDays - 1
         if d <= today {
             let i = max(0, min(d, m.actual.count - 1))
-            return (i, m.actual[i].value, DateText.dayMonthYear(m.actual[i].date), nil)
+            let tol = m.actual.count > 120 ? 2 : 0
+            let grad = m.markers.first { abs($0.day - i) <= tol }?.label
+            return (i, m.actual[i].value, DateText.dayMonthYear(m.actual[i].date), grad)
         }
         guard let line = m.starting ? m.promise : m.fan.atCurrentPace else { return nil }
         let week = max(0, min(Int((Double(d - today) / 7).rounded()), m.projWeeks))

@@ -2,9 +2,9 @@ import SwiftUI
 import WidgetKit
 import AppIntents
 
-// The Today widget: medium (3 rows) or large (6 rows — the full workbook cap).
-// Tap a habit's circle to cast or undo a vote right from the Home Screen;
-// tapping anywhere else opens One Percent.
+// The Today widget: Lock Screen (circular, rectangular, inline) and Home Screen
+// (small, medium, large). Tap a habit's circle to cast or undo a vote right
+// from the Home Screen; tapping anywhere else opens One Percent.
 
 @main
 struct OnePercentWidgets: WidgetBundle {
@@ -15,11 +15,17 @@ struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TodayWidget", provider: TodayProvider()) { entry in
             TodayWidgetView(entry: entry)
-                .containerBackground(for: .widget) { Palette.bg }
         }
         .configurationDisplayName("Today")
-        .description("Today’s habits — tap a circle to cast your vote right from the Home Screen.")
-        .supportedFamilies([.systemMedium, .systemLarge])
+        .description("Today’s habits — glance at your day or tap to cast a vote right from the Home Screen.")
+        .supportedFamilies([
+            .systemSmall,
+            .systemMedium,
+            .systemLarge,
+            .accessoryCircular,
+            .accessoryRectangular,
+            .accessoryInline,
+        ])
     }
 }
 
@@ -75,68 +81,107 @@ struct TodayWidgetView: View {
     let entry: TodayEntry
     @Environment(\.widgetFamily) private var family
 
-    private var maxRows: Int { family == .systemLarge ? 6 : 3 }
+    private var isAccessory: Bool {
+        family == .accessoryCircular || family == .accessoryRectangular || family == .accessoryInline
+    }
 
     var body: some View {
+        Group {
+            switch family {
+            case .accessoryCircular:
+                accessoryCircularView
+            case .accessoryRectangular:
+                accessoryRectangularView
+            case .accessoryInline:
+                accessoryInlineView
+            case .systemSmall:
+                smallView
+            default:
+                listView
+            }
+        }
+        .containerBackground(for: .widget) {
+            if isAccessory {
+                Color.clear
+            } else {
+                Palette.bg
+            }
+        }
+    }
+
+    // MARK: - Home Screen: Medium & Large
+
+    private var maxRows: Int { family == .systemLarge ? 6 : 3 }
+
+    @ViewBuilder private var listView: some View {
         if let snap = entry.snapshot {
             let day = snap.day(at: entry.date)
-            content(day)
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                eyebrow("Today")
-                Text("Open One Percent to set up your day.")
-                    .font(.system(size: 15, weight: .medium, design: .serif))
-                    .foregroundStyle(Palette.ink)
+            let shown = Array(day.rows.prefix(maxRows))
+            let overflowCount = max(0, day.rows.count - shown.count)
+            let progress = day.progress
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    eyebrow("Today")
+                    Spacer(minLength: 4)
+                    if day.rows.isEmpty {
+                        Text("Nothing due")
+                            .font(.system(.caption2, weight: .medium))
+                            .foregroundStyle(Palette.muted)
+                    } else if day.votesLeft == 0 {
+                        Label("All votes cast", systemImage: "checkmark")
+                            .font(.system(.caption2, weight: .semibold))
+                            .foregroundStyle(Palette.green)
+                            .widgetAccentable()
+                    } else {
+                        let leftText = "\(day.votesLeft) left"
+                        Text(overflowCount > 0 ? "\(leftText) · +\(overflowCount) more" : leftText)
+                            .font(.system(.caption2, weight: .semibold))
+                            .foregroundStyle(Palette.accent)
+                            .lineLimit(1)
+                            .widgetAccentable()
+                    }
+                }
+                .padding(.bottom, 6)
+
+                if progress.total > 0 {
+                    progressBar(done: progress.done, total: progress.total, complete: day.votesLeft == 0)
+                        .padding(.bottom, family == .systemLarge ? 12 : 8)
+                }
+
+                if day.rows.isEmpty {
+                    Text("A rest day. No votes owed.")
+                        .font(.system(.subheadline, design: .serif))
+                        .foregroundStyle(Palette.ink2)
+                } else {
+                    VStack(alignment: .leading, spacing: family == .systemLarge ? 10 : 7) {
+                        ForEach(shown) { row($0) }
+                    }
+                }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        } else {
+            emptyState
         }
-    }
-
-    private func content(_ day: WidgetSnapshot.Day) -> some View {
-        let overflow = day.rows.count > maxRows
-        let shown = Array(day.rows.prefix(overflow ? maxRows - 1 : maxRows))
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                eyebrow("Today")
-                Spacer()
-                if day.rows.isEmpty {
-                    Text("Nothing due").font(.system(.caption, weight: .medium)).foregroundStyle(Palette.muted)
-                } else if day.votesLeft == 0 {
-                    Label("All votes cast", systemImage: "checkmark").font(.system(.caption, weight: .semibold)).foregroundStyle(Palette.green)
-                } else {
-                    Text("\(day.votesLeft) \(day.votesLeft == 1 ? "vote" : "votes") left")
-                        .font(.system(.caption, weight: .semibold)).foregroundStyle(Palette.accent)
-                }
-            }
-            .padding(.bottom, family == .systemLarge ? 12 : 8)
-
-            if day.rows.isEmpty {
-                Text("A rest day. No votes owed.")
-                    .font(.system(.subheadline, design: .serif)).foregroundStyle(Palette.ink2)
-            }
-            VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 8) {
-                ForEach(shown) { row($0) }
-                if overflow {
-                    Text("+\(day.rows.count - shown.count) more")
-                        .font(.system(.caption, weight: .medium)).foregroundStyle(Palette.muted)
-                        .padding(.leading, 13)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private func row(_ r: WidgetSnapshot.Row) -> some View {
-        HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 1.5).fill(Color(hex: r.accent)).frame(width: 3, height: 28)
+        let detail = subtitle(for: r)
+        return HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color(hex: r.accent))
+                .frame(width: 3, height: detail == nil ? 20 : 28)
+                .widgetAccentable()
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     if r.isAnchor {
-                        Image(systemName: "pin.fill").font(.system(.caption2)).foregroundStyle(Palette.accent)
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Palette.accent)
+                            .widgetAccentable()
                             .accessibilityHidden(true)
                     }
                     Text(r.title)
@@ -145,29 +190,318 @@ struct TodayWidgetView: View {
                         .strikethrough(r.done, color: Palette.faint)
                         .lineLimit(1)
                 }
-                if r.action != r.title {
-                    Text(r.status == "failsafe" ? "Fail-safe · still counts" : r.action)
-                        .font(.system(.caption)).foregroundStyle(Palette.muted).lineLimit(1)
+                if let detail {
+                    Text(detail)
+                        .font(.system(.caption2))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
             if r.optionalToday && !r.done {
-                Text("optional").font(.system(.caption2)).foregroundStyle(Palette.faint)
+                Text("optional")
+                    .font(.system(.caption2))
+                    .foregroundStyle(Palette.faint)
             }
-            if r.isTaper {
-                statusIcon(r).font(.system(size: 18)).frame(width: 28, height: 28)
-                    .accessibilityLabel("Open app to log count for \(r.title)")
+            trailingControl(for: r)
+        }
+    }
+
+    @ViewBuilder private func trailingControl(for r: WidgetSnapshot.Row) -> some View {
+        if r.isTaper {
+            if r.done {
+                statusIcon(r)
+                    .font(.system(size: 18))
+                    .frame(width: 30, height: 30)
+                    .widgetAccentable()
+                    .accessibilityLabel("\(r.title) logged")
             } else {
-                Button(intent: ToggleHabitVoteIntent(habitUid: r.uid)) {
-                    statusIcon(r)
-                        .font(.system(size: 20))
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
+                HStack(spacing: 2) {
+                    Text("Log")
+                        .font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(r.done ? "Undo vote for \(r.title)" : "Cast vote for \(r.title)")
+                .foregroundStyle(Palette.ink2)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Palette.faint.opacity(0.14), in: Capsule())
+                .accessibilityLabel("Open app to log count for \(r.title)")
+            }
+        } else {
+            Button(intent: ToggleHabitVoteIntent(habitUid: r.uid)) {
+                statusIcon(r)
+                    .font(.system(size: 20))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .widgetAccentable(r.done)
+            .accessibilityLabel(r.done ? "Undo vote for \(r.title)" : "Cast vote for \(r.title)")
+        }
+    }
+
+    // MARK: - Home Screen: Small
+
+    @ViewBuilder private var smallView: some View {
+        if let snap = entry.snapshot {
+            let day = snap.day(at: entry.date)
+            let progress = day.progress
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline) {
+                    eyebrow("Today")
+                    Spacer(minLength: 4)
+                    if progress.total > 0 {
+                        if day.votesLeft == 0 {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Palette.green)
+                                .widgetAccentable()
+                        } else {
+                            Text("\(progress.done)/\(progress.total)")
+                                .font(.system(.caption2, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Palette.accent)
+                                .widgetAccentable()
+                        }
+                    }
+                }
+                .padding(.bottom, 6)
+
+                if progress.total > 0 {
+                    progressBar(done: progress.done, total: progress.total, complete: day.votesLeft == 0)
+                        .padding(.bottom, 10)
+                }
+
+                if day.rows.isEmpty {
+                    Spacer(minLength: 0)
+                    Text("Rest day")
+                        .font(.system(size: 17, weight: .medium, design: .serif))
+                        .foregroundStyle(Palette.ink)
+                    Text("No votes owed today.")
+                        .font(.system(.caption))
+                        .foregroundStyle(Palette.muted)
+                    Spacer(minLength: 0)
+                } else if let next = day.nextOpen {
+                    let detail = subtitle(for: next)
+                    HStack(alignment: .top, spacing: 7) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color(hex: next.accent))
+                            .frame(width: 3)
+                            .frame(maxHeight: 42)
+                            .widgetAccentable()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(next.title)
+                                .font(.system(size: 15, weight: .medium, design: .serif))
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(2)
+                            if let detail {
+                                Text(detail)
+                                    .font(.system(.caption2))
+                                    .foregroundStyle(Palette.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    let openCount = day.rows.filter { !$0.done }.count
+                    if next.isTaper {
+                        HStack {
+                            Text("Open to log")
+                                .font(.system(.caption2, weight: .semibold))
+                                .foregroundStyle(Palette.ink2)
+                            Spacer()
+                            if openCount > 1 {
+                                Text("+\(openCount - 1)")
+                                    .font(.system(.caption2, weight: .medium))
+                                    .foregroundStyle(Palette.faint)
+                            }
+                        }
+                    } else {
+                        HStack(spacing: 6) {
+                            Button(intent: ToggleHabitVoteIntent(habitUid: next.uid)) {
+                                Label("Cast vote", systemImage: "checkmark")
+                                    .font(.system(.caption2, weight: .semibold))
+                                    .foregroundStyle(Palette.bg)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Palette.ink, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .widgetAccentable()
+                            Spacer(minLength: 0)
+                            if openCount > 1 {
+                                Text("+\(openCount - 1)")
+                                    .font(.system(.caption2, weight: .medium))
+                                    .foregroundStyle(Palette.faint)
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(minLength: 0)
+                    Text("All votes cast")
+                        .font(.system(size: 17, weight: .medium, design: .serif))
+                        .foregroundStyle(Palette.ink)
+                    Text("\(progress.done) \(progress.done == 1 ? "vote" : "votes") today")
+                        .font(.system(.caption))
+                        .foregroundStyle(Palette.green)
+                        .widgetAccentable()
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dynamicTypeSize(...DynamicTypeSize.large)
+        } else {
+            emptyState
+        }
+    }
+
+    // MARK: - Lock Screen Accessories
+
+    @ViewBuilder private var accessoryCircularView: some View {
+        if let snap = entry.snapshot {
+            let day = snap.day(at: entry.date)
+            let p = day.progress
+            let total = max(1, p.total)
+            Gauge(value: Double(min(p.done, total)), in: 0...Double(total)) {
+                Text("Today")
+            } currentValueLabel: {
+                if p.total == 0 {
+                    Image(systemName: "moon.zzz")
+                        .font(.system(size: 16))
+                } else if day.votesLeft == 0 {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 17, weight: .bold))
+                } else {
+                    Text("\(p.done)/\(p.total)")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                }
+            }
+            .gaugeStyle(.accessoryCircular)
+            .widgetAccentable()
+        } else {
+            ZStack {
+                AccessoryWidgetBackground()
+                Text("1%")
+                    .font(.system(size: 16, weight: .bold, design: .serif))
             }
         }
+    }
+
+    @ViewBuilder private var accessoryRectangularView: some View {
+        if let snap = entry.snapshot {
+            let day = snap.day(at: entry.date)
+            let p = day.progress
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text("ONE PERCENT")
+                        .font(.system(size: 10, weight: .bold))
+                        .widgetAccentable()
+                    if p.total > 0 {
+                        Text("· \(p.done)/\(p.total)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if day.rows.isEmpty {
+                    Text("Rest day")
+                        .font(.system(.headline, design: .serif))
+                        .lineLimit(1)
+                    Text("No votes owed today")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else if let next = day.nextOpen {
+                    Text(next.title)
+                        .font(.system(.headline, design: .serif))
+                        .lineLimit(1)
+                    if let detail = subtitle(for: next) {
+                        Text(detail)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text("\(day.votesLeft) \(day.votesLeft == 1 ? "vote" : "votes") left")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Label("All votes cast", systemImage: "checkmark.circle.fill")
+                        .font(.system(.subheadline, weight: .semibold))
+                        .lineLimit(1)
+                    Text("\(p.done) \(p.done == 1 ? "vote" : "votes") banked today")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("ONE PERCENT").font(.system(size: 10, weight: .bold))
+                Text("Open app to set up Today").font(.caption2).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private var accessoryInlineView: some View {
+        if let snap = entry.snapshot {
+            let day = snap.day(at: entry.date)
+            if day.rows.isEmpty {
+                Label("Rest day", systemImage: "moon.zzz")
+            } else if day.votesLeft == 0 {
+                Label("All votes cast", systemImage: "checkmark.circle.fill")
+            } else if let next = day.nextOpen {
+                let time = next.cueLabel.map { "\($0) · " } ?? ""
+                Label("\(time)\(next.title)", systemImage: "circle")
+            } else {
+                Label("\(day.votesLeft) left", systemImage: "circle")
+            }
+        } else {
+            Label("One Percent", systemImage: "sun.max")
+        }
+    }
+
+    // MARK: - Shared Pieces
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            eyebrow("Today")
+            Text("Open One Percent to set up your day.")
+                .font(.system(size: 15, weight: .medium, design: .serif))
+                .foregroundStyle(Palette.ink)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func progressBar(done: Int, total: Int, complete: Bool) -> some View {
+        let ratio = total > 0 ? min(1, max(0, CGFloat(done) / CGFloat(total))) : 0
+        return GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Palette.faint.opacity(0.18))
+                if ratio > 0 {
+                    Capsule()
+                        .fill(complete ? Palette.green : Palette.accent)
+                        .frame(width: max(4, geo.size.width * ratio))
+                        .widgetAccentable()
+                }
+            }
+        }
+        .frame(height: 3)
+        .accessibilityHidden(true)
+    }
+
+    private func subtitle(for r: WidgetSnapshot.Row) -> String? {
+        if r.status == "failsafe" { return "Fail-safe · still counts" }
+        var parts: [String] = []
+        if let cue = r.cueLabel, !cue.isEmpty { parts.append(cue) }
+        if r.action != r.title, !r.action.isEmpty { parts.append(r.action) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     @ViewBuilder private func statusIcon(_ r: WidgetSnapshot.Row) -> some View {
@@ -180,7 +514,10 @@ struct TodayWidgetView: View {
     }
 
     private func eyebrow(_ s: String) -> some View {
-        Text(s.uppercased()).font(.system(.caption2, weight: .semibold)).tracking(1.6).foregroundStyle(Palette.faint)
+        Text(s.uppercased())
+            .font(.system(.caption2, weight: .semibold))
+            .tracking(1.6)
+            .foregroundStyle(Palette.faint)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -217,11 +554,11 @@ extension WidgetSnapshot {
         date: WidgetSnapshot.iso(Date(), tz: .current),
         timezone: TimeZone.current.identifier,
         rows: [
-            .init(uid: "a", title: "Meditate every morning", action: "10 minutes", accent: 0x6B8F71, isAnchor: true,
+            .init(uid: "a", title: "Meditate", action: "10 minutes", cueLabel: "6:30 am", accent: 0x6B8F71, isAnchor: true,
                   status: "target", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-            .init(uid: "b", title: "Read before bed", action: "10 pages", accent: 0x5B7F95, isAnchor: false,
+            .init(uid: "b", title: "Read before bed", action: "10 pages", cueLabel: "9:30 pm", accent: 0x5B7F95, isAnchor: false,
                   status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
-            .init(uid: "c", title: "Run outdoors", action: "3 km", accent: 0xC2855A, isAnchor: false,
+            .init(uid: "c", title: "Run outdoors", action: "3 km", cueLabel: nil, accent: 0xC2855A, isAnchor: false,
                   status: nil, days: nil, optionalToday: true, offToday: false),
         ]
     )

@@ -362,4 +362,44 @@ import Testing
         #expect(BodyInsights.fmtMetric(.restingHr, 2.5, legacyCopy: false) == "2.5 bpm")
         #expect(BodyInsights.fmtMetric(.hrvNight, 42.0, legacyCopy: false) == "42.0 ms")
     }
+
+    @Test func widgetV2CueLabelsProgressAndMidnightOrder() {
+        let now = Date()
+        let early = habit("Meditate", created: now)
+        early.reminderEnabled = true
+        early.reminderTime = "06:30"
+        let evening = habit("Wind-down", created: now)
+        evening.isAnchor = true
+        evening.cueType = "time"
+        evening.cueTime = "21:00"
+        let untimed = habit("Stretch", created: now)
+
+        #expect(WidgetBridge.cueLabel(for: early) == "6:30 am")
+        #expect(WidgetBridge.cueLabel(for: evening) == "9 pm")
+        #expect(WidgetBridge.cueLabel(for: untimed) == nil)
+
+        let tomorrow = now.addingTimeInterval(86_400)
+        let tzId = "Pacific/Auckland"
+        let today = WidgetSnapshot.iso(now, tz: TimeZone(identifier: tzId)!)
+        let snap = WidgetSnapshot(
+            date: today,
+            timezone: tzId,
+            rows: [
+                .init(uid: "early", title: "Meditate", action: "10m", cueLabel: "6:30 am", accent: 0x6B8F71, isAnchor: false, status: "target", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "late", title: "Wind-down", action: "15m", cueLabel: "9 pm", accent: 0x5B7F95, isAnchor: true, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+            ]
+        )
+
+        let todayView = snap.day(at: now)
+        #expect(todayView.progress.done == 1)
+        #expect(todayView.progress.total == 2)
+        #expect(todayView.nextOpen?.uid == "late")
+
+        // Across midnight, chronological order is preserved (early stays before late even though late is an anchor).
+        let nextDay = snap.day(at: tomorrow)
+        #expect(nextDay.rows.map(\.uid) == ["early", "late"])
+        #expect(nextDay.progress.done == 0)
+        #expect(nextDay.progress.total == 2)
+        #expect(nextDay.nextOpen?.uid == "early")
+    }
 }
