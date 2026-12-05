@@ -124,6 +124,14 @@ struct HabitRowView: View {
                                 }
                             }
 
+                            if let who = identityLine {
+                                Text("So that I can become \(who).")
+                                    .font(.serif(14.5, italic: true))
+                                    .foregroundStyle(Theme.muted)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+
                             if action == nil || !detailInline {
                                 Text(subtitle)
                                     .font(.ui(12.5))
@@ -277,6 +285,11 @@ struct HabitRowView: View {
     /// lives in the detail sheet.
     private var sentenceHeadline: Bool { action != nil && detailInline }
 
+    /// The sentence's second half on open cards: "So that I can become …".
+    private var identityLine: String? {
+        sentenceHeadline ? HabitSentence.identityText(h.title) : nil
+    }
+
     /// The cue, phrased to follow the action in a sentence.
     private var cuePhrase: String? {
         switch h.cueType {
@@ -299,6 +312,7 @@ struct HabitRowView: View {
             if let cue = cuePhrase {
                 t = t + Text(", \(cue)").font(.serif(16.5)).foregroundStyle(Theme.ink2)
             }
+            if identityLine != nil { t = t + Text(".").font(.serif(16.5)).foregroundStyle(Theme.ink2) }
             return t
         }
         let line = TodayState.voteLine(action: action, target: target)
@@ -315,6 +329,7 @@ struct HabitRowView: View {
         if sentenceHeadline {
             let line = TodayState.voteLine(action: action, target: target)
             parts.append(line.main + (TodayState.amountPhrase(line.detail) ?? "") + (cuePhrase.map { ", \($0)" } ?? ""))
+            if let who = identityLine { parts.append("so that I can become \(who)") }
         } else {
             parts.append(action ?? TodayState.shortName(h.title))
         }
