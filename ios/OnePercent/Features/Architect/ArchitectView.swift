@@ -571,7 +571,16 @@ struct ArchitectView: View {
                         TextField("phone charges in the kitchen overnight", text: $d.frictionDevice, axis: .vertical).inputBox()
                     }
                 }
-                if needsTarget && !d.ongoing { laterSteps }
+                if needsTarget && !d.ongoing {
+                    laterSteps
+                } else {
+                    section(breaking ? "Later milestones" : "Later steps") {
+                        Text(d.ongoing
+                             ? "Lifelong habits don’t step up, so there are no later steps. Pick a check length — 14, 21, 30 or 66 — to add some."
+                             : "Every step so far has graduated. Set the next one from the habit on Today.")
+                            .font(.ui(12)).foregroundStyle(Theme.faint)
+                    }
+                }
                 setbackPlans
                 #if os(iOS)
                 if !breaking && HealthSync.isAvailable {
@@ -846,6 +855,15 @@ struct HabitSentence: View {
         let (pa, pc, pi) = placeholders
         let amount = amountWords.map { $0.0 + $0.1 } ?? ""
         return "I will \(parts.action ?? pa)\(amount), \(parts.cue ?? pc), so that I can become \(parts.identity ?? pi)"
+    }
+
+    /// The filled-in sentence as plain text; missing parts are left out.
+    static func plainText(_ d: HabitDraft) -> String {
+        var s = "I will " + (d.action.trimmed.nonEmpty.map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "show up")
+        s += TodayState.amountPhrase(amountText(d)) ?? ""
+        if let cue = cueText(d) { s += ", \(cue)" }
+        if let who = identityText(d.title) { s += ", so that I can become \(who)" }
+        return s + "."
     }
 
     /// An empty amount slot shows until the composer has asked for it.

@@ -611,6 +611,11 @@ struct HabitRowView: View {
                     toasts.show("Next phase set — onward.")
                     sheet = nil
                 },
+                onInduct: {
+                    write { try DailyLoop.induct(h, ctx: ctx) }
+                    toasts.show("Into the Hall of Fame. A slot’s free for your next habit.", icon: "trophy.fill")
+                    sheet = nil
+                },
                 onClose: { sheet = nil }
             )
         }

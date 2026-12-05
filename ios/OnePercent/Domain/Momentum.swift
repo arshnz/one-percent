@@ -141,6 +141,10 @@ enum Momentum {
                 countsByDate[l.date, default: 0] += 1
             }
         }
+        // A habit in the Hall of Fame still earned every one of its votes.
+        for h in all where h.masteredAt != nil {
+            totalVotes += (h.logs ?? []).filter(\.isSuccess).count
+        }
 
         let windowDates = (0..<window).map { LocalDate.of(now.addingTimeInterval(-Double($0) * day), tz: tz) }
         let windowSet = Set(windowDates)

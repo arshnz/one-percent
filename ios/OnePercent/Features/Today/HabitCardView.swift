@@ -36,6 +36,7 @@ struct HabitCardView: View {
     @State private var confetti = 0
     @State private var voteTick = 0
     @State private var confirmPause = false
+    @State private var confirmInduct = false
     /// JSON, habit uid → the day its "never miss twice" banner was waved off.
     /// On this device only; it lasts the rest of that day.
     @AppStorage("never-miss-twice-dismissed") private var bannerDismissals = "{}"
@@ -109,6 +110,14 @@ struct HabitCardView: View {
         .overlay { ConfettiBurst(trigger: confetti) }
         .sensoryFeedback(.success, trigger: voteTick)
         .sheet(item: $sheet) { sheetView($0).macSheet(width: 520, height: 620) }
+        .confirmationDialog("Move to the Hall of Fame?", isPresented: $confirmInduct, titleVisibility: .visible) {
+            Button("Induct it") {
+                write { try DailyLoop.induct(h, ctx: ctx) }
+                toasts.show("Into the Hall of Fame. A slot’s free for your next habit.", icon: "trophy.fill")
+            }
+        } message: {
+            Text("It leaves Today and stops reminding you. Every vote stays on your curve, and you can bring it back from Momentum.")
+        }
         .confirmationDialog("Pause this habit?", isPresented: $confirmPause, titleVisibility: .visible) {
             Button("Pause") { pause() }
         } message: {
@@ -408,6 +417,10 @@ struct HabitCardView: View {
                 Label("Too much right now? Pause this habit", systemImage: "pause.circle").font(.ui(12))
             }
             .foregroundStyle(Theme.faint).frame(maxWidth: .infinity).padding(.top, 10)
+            Button { confirmInduct = true } label: {
+                Label("Mastered it? Move to Hall of Fame", systemImage: "trophy").font(.ui(12))
+            }
+            .foregroundStyle(Theme.faint).frame(maxWidth: .infinity).padding(.top, 4)
         }
     }
 
@@ -570,6 +583,11 @@ struct HabitCardView: View {
                 onSave: { target, done, count in
                     write { try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, ctx: ctx) }
                     toasts.show("Next phase set — onward.")
+                    sheet = nil
+                },
+                onInduct: {
+                    write { try DailyLoop.induct(h, ctx: ctx) }
+                    toasts.show("Into the Hall of Fame. A slot’s free for your next habit.", icon: "trophy.fill")
                     sheet = nil
                 },
                 onClose: { sheet = nil }

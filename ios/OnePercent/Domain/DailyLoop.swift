@@ -193,6 +193,28 @@ enum DailyLoop {
         try ctx.save()
     }
 
+    /// Hall of Fame: the habit is mastered. It leaves Today, reminders and the
+    /// six-habit count; every vote stays on the compound curve.
+    static func induct(_ h: Habit, now: Date = Date(), ctx: ModelContext) throws {
+        guard h.masteredAt == nil else { return }
+        h.masteredAt = now
+        h.archivedAt = now
+        h.pausedAt = nil
+        h.updatedAt = now
+        try ctx.save()
+    }
+
+    /// Out of the Hall of Fame and back onto Today, if there's a free slot.
+    static func bringBack(_ h: Habit, now: Date = Date(), ctx: ModelContext) throws {
+        guard h.masteredAt != nil else { return }
+        let live = try ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil })).count
+        guard live < HabitDesign.maxHabits else { throw HabitDesign.DesignError.atCap }
+        h.masteredAt = nil
+        h.archivedAt = nil
+        h.updatedAt = now
+        try ctx.save()
+    }
+
     enum AnchorResult: Equatable { case set, cleared, full(limit: Int) }
 
     /// Make a habit an anchor, or stop it being one. Turning one on is refused

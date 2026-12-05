@@ -130,6 +130,10 @@ import SwiftData
     var isAnchor: Bool = false
     var pausedAt: Date?
     var archivedAt: Date?
+    /// In the Hall of Fame: mastered and retired from Today. Always set
+    /// together with `archivedAt`, so every live-habit filter already leaves
+    /// it out while its history stays on the curve. See DailyLoop.induct.
+    var masteredAt: Date?
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 

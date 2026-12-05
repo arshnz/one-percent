@@ -129,8 +129,11 @@ struct MomentumView: View {
     @ViewBuilder private func content(_ data: MomentumData) -> some View {
         if data.habitCount == 0 {
             empty
+            HallOfFameSection()
         } else {
             statStrip(data)
+
+            HallOfFameSection()
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center) {
