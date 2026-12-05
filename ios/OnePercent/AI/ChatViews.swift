@@ -43,6 +43,7 @@ struct GuidedChatView: View {
     var onStreamingChange: ((Bool) -> Void)?
 
     @State private var input = ""
+    @State private var pendingHandOffInput: String?
     @State private var streaming = false
     @State private var error: String?
     @State private var handOff: HandOff?
@@ -68,6 +69,7 @@ struct GuidedChatView: View {
                     Image(systemName: "arrow.up").font(.ui(15, weight: .bold)).foregroundStyle(Theme.buttonText)
                         .frame(width: 40, height: 40).background(Theme.button, in: Circle())
                 }
+                .buttonStyle(.plain)
                 .disabled(input.trimmed.isEmpty || streaming)
                 .opacity(input.trimmed.isEmpty || streaming ? 0.4 : 1)
                 .accessibilityLabel("Send")
@@ -75,14 +77,23 @@ struct GuidedChatView: View {
             HStack {
                 AIStatusBadge()
                 Spacer()
-                Button { handOff = HandOff(title: "Hand off this conversation", prompt: handOffPrompt(), pasteLabel: "Paste their reply") } label: {
+                Button {
+                    pendingHandOffInput = input.trimmed.nonEmpty
+                    handOff = HandOff(title: "Hand off this conversation", prompt: handOffPrompt(), pasteLabel: "Paste their reply")
+                } label: {
                     Label("Hand off", systemImage: "arrow.up.forward.app").font(.ui(12, weight: .medium))
                 }
+                .buttonStyle(.plain)
                 .foregroundStyle(Theme.ink2)
             }
         }
         .sheet(item: $handOff) { h in
             HandOffSheet(handOff: h) { reply in
+                if let userText = pendingHandOffInput {
+                    messages.append(ChatMessage(role: "user", text: userText))
+                    input = ""
+                }
+                pendingHandOffInput = nil
                 messages.append(ChatMessage(role: "model", text: reply))
             }
         }
@@ -218,7 +229,19 @@ struct HandOffSheet: View {
 /// JSON pasted back from another AI, tolerant of ```json fences and chatter.
 enum PastedJSON {
     static func object(_ text: String) -> Any? {
-        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}") else { return nil }
+        // Prefer an explicit fenced code block so braces in surrounding prose don't break parsing.
+        if let regex = try? NSRegularExpression(pattern: #"```(?:json)?\s*([\s\S]*?)```"#, options: [.caseInsensitive]) {
+            let ns = text as NSString
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                guard match.numberOfRanges > 1 else { continue }
+                let block = ns.substring(with: match.range(at: 1))
+                if let start = block.firstIndex(of: "{"), let end = block.lastIndex(of: "}"), start <= end,
+                   let obj = try? JSONSerialization.jsonObject(with: Data(block[start...end].utf8)) {
+                    return obj
+                }
+            }
+        }
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start <= end else { return nil }
         return try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8))
     }
 }

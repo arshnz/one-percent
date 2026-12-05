@@ -182,6 +182,13 @@ struct CoachChatView: View {
         .sheet(item: $handOff) { h in
             HandOffSheet(handOff: h) { reply in save(question: pendingQuestion ?? "", answer: reply) }
         }
+        .onDisappear {
+            // Clean up empty "New chat" rows if the user backed out without sending anything.
+            if !busy && (conversation.messages ?? []).isEmpty && conversation.title == "New chat" {
+                ctx.delete(conversation)
+                try? ctx.save()
+            }
+        }
     }
 
     @State private var pendingQuestion: String?
@@ -214,17 +221,26 @@ struct CoachChatView: View {
     }
 
     private func systemPrompt(for query: String, budget: Int) async -> String {
-        let context = Prompts.userContext(habits: habits, goals: goals, checkIns: checkIns, personalContext: profiles.first?.personalContext, now: Date(), tz: tz, compass: Compass.aiLines(ctx))
+        let context = Prompts.userContext(habits: habits, goals: goals, checkIns: checkIns, personalContext: profiles.first?.personalContext, now: Date(), tz: tz, compass: Compass.aiLines(ctx), includeDetails: true)
         // Half the room for the book, the rest for who they are.
         let passages = await BookIndex.passages(for: query, k: budget > 20_000 ? 6 : 3, budget: budget / 2, container: ctx.container)
         return Prompts.coachSystem(userContext: AIEngine.clip(context, to: budget / 3), passages: passages)
     }
 
     private func openHandOff() {
-        let q = input.trimmed.nonEmpty ?? messages.last(where: { $0.role == "user" })?.text ?? "What should I focus on next?"
-        pendingQuestion = input.trimmed.nonEmpty
+        let fallback = "What should I focus on next?"
+        let typed = input.trimmed.nonEmpty
+        let q = typed ?? messages.last(where: { $0.role == "user" })?.text ?? fallback
         var ms = messages
-        if let p = pendingQuestion { ms.append(ChatMessage(role: "user", text: p)) }
+        if let p = typed {
+            pendingQuestion = p
+            ms.append(ChatMessage(role: "user", text: p))
+        } else if ms.isEmpty {
+            pendingQuestion = fallback
+            ms.append(ChatMessage(role: "user", text: fallback))
+        } else {
+            pendingQuestion = nil
+        }
         let label = pendingQuestion == nil ? nil : "Paste their answer to save it in this chat"
         Task {
             let system = await systemPrompt(for: q, budget: 60_000)
@@ -256,7 +272,7 @@ struct CoachChatView: View {
                 // leaves no orphaned question.
                 if !full.isEmpty { save(question: q, answer: full) }
             } catch {
-                self.error = (error as? LocalizedError)?.errorDescription
+                self.error = (error as? LocalizedError)?.errorDescription ?? "The coach couldn’t answer just now."
                 input = q
             }
             busy = false
@@ -277,6 +293,7 @@ struct CoachChatView: View {
         conversation.lastMessageAt = now
         if conversation.title == "New chat" { conversation.title = Prompts.deriveTitle(question) }
         try? ctx.save()
+        if input.trimmed == question { input = "" }
         pendingQuestion = nil
     }
 }
@@ -286,10 +303,12 @@ struct CoachChatView: View {
 /// The JSON Claude sends back from the habit-design hand-off. Every key is
 /// optional: a key left out keeps what the form already has.
 struct PastedHabitDesign: Decodable {
+    var kind: String?
     var title, action, why, cueType, anchorRoutine, cueTime, cueLocation, failSafeAction: String?
     var targetText, definitionOfDone, celebration, temptationBundle: String?
     var breakMode, avoidTrigger, replacementAction, frictionDevice, nightstandRule: String?
-    var checkStyle, checkQuestion, scheduleType: String?
+    var checkStyle, checkQuestion, scheduleType, reminderTime: String?
+    var reminderEnabled: Bool?
     var targetCount, dailyLimit, timesPerWeek: Int?
     var days: [Int]?
     var setbacks: [SetbackPlan]?
@@ -311,13 +330,14 @@ struct PastedHabitDesign: Decodable {
     }
 
     func apply(to d: inout HabitDraft) {
-        func set(_ value: String?, _ field: inout String) { if let v = value?.trimmed { field = v } }
+        func set(_ value: String?, _ field: inout String) { if let v = value?.trimmed.nonEmpty { field = v } }
+        if let k = kind, ["build", "break"].contains(k) { d.kind = k }
         set(title ?? identityStatement, &d.title)
         set(action, &d.action)
         set(why, &d.whyText)
         if let c = cueType, ["habit_stack", "time", "location"].contains(c) { d.cueType = c }
         set(anchorRoutine, &d.anchorRoutine)
-        if let t = cueTime?.trimmed, t.isEmpty || LocalDate.parseHHMM(t) != nil { d.cueTime = t }
+        if let t = cueTime?.trimmed.nonEmpty, LocalDate.parseHHMM(t) != nil { d.cueTime = t }
         set(cueLocation, &d.cueLocation)
         set(failSafeAction, &d.failSafeAction)
         set(targetText, &d.targetText)
@@ -336,10 +356,12 @@ struct PastedHabitDesign: Decodable {
         set(checkQuestion, &d.checkQuestion)
         if let t = targetCount { d.targetCount = min(max(0, t), 1000) }
         if let s = scheduleType, ["days", "weekly"].contains(s) { d.scheduleType = s }
+        if let r = reminderEnabled { d.reminderEnabled = r }
+        if let t = reminderTime?.trimmed.nonEmpty, LocalDate.parseHHMM(t) != nil { d.reminderTime = t }
         if let days { let clean = Array(Set(days.filter { (0...6).contains($0) })).sorted(); if !clean.isEmpty { d.days = clean } }
         if let n = timesPerWeek { d.timesPerWeek = min(max(1, n), 6) }
-        if let setbacks { d.setbacks = Array(setbacks.prefix(3)) }
-        if let phases, !d.ongoing {
+        if let setbacks, !setbacks.isEmpty { d.setbacks = Array(setbacks.prefix(3)) }
+        if let phases, !phases.isEmpty, !d.ongoing {
             // Keep the uids of steps already saved, in order, so an edit updates
             // them rather than piling new ones behind.
             let uids = d.extraPhases.compactMap(\.uid)
@@ -495,6 +517,8 @@ struct ActionOut {
 /// then never again.
 enum ActionBackfill {
     private static let doneKey = "action-backfill-done"
+
+    static func clear() { UserDefaults.standard.removeObject(forKey: doneKey) }
 
     @MainActor static func run(_ ctx: ModelContext) async {
         guard AIEngine.status.isAvailable else { return }

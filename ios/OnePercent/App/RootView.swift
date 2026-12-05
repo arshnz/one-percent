@@ -84,9 +84,9 @@ struct MainTabView: View {
                 router.tab = .momentum
             }
         }
-        .sheet(item: $router.architect) { ArchitectView(seed: $0).environment(router).macSheet(width: 640, height: 760) }
-        .sheet(isPresented: $router.showCoach) { LearningView(inSheet: true).macSheet(width: 600, height: 740) }
-        .sheet(isPresented: $router.showSettings) { SettingsView().macSheet(width: 560, height: 720) }
+        .sheet(item: $router.architect) { ArchitectView(seed: $0).environment(router).toasts().macSheet(width: 640, height: 760) }
+        .sheet(isPresented: $router.showCoach) { LearningView(inSheet: true).toasts().macSheet(width: 600, height: 740) }
+        .sheet(isPresented: $router.showSettings) { SettingsView().toasts().macSheet(width: 560, height: 720) }
         .onAppear { NotificationTaps.shared.router = router }
         #if os(iOS)
         // Flush interactive widget votes and catch up Health-linked habits on foreground.

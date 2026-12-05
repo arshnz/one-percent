@@ -31,7 +31,7 @@ enum Exporter {
             [
                 "id": h.uid, "goalId": n(h.goal?.uid), "kind": h.kind, "breakMode": n(h.breakMode), "avoidTrigger": n(h.avoidTrigger),
                 "replacementAction": n(h.replacementAction), "frictionDevice": n(h.frictionDevice), "checkStyle": h.checkStyle,
-                "checkQuestion": n(h.checkQuestion), "title": h.title, "whyText": n(h.whyText),
+                "checkQuestion": n(h.checkQuestion), "title": h.title, "action": n(h.action), "whyText": n(h.whyText),
                 "whyImageUrl": h.whyImageData.map { "data:image/jpeg;base64,\($0.base64EncodedString())" } ?? NSNull(),
                 "anchorRoutine": n(h.anchorRoutine), "cueType": h.cueType, "cueTime": n(h.cueTime), "cueLocation": n(h.cueLocation),
                 "failSafeAction": h.failSafeAction, "celebration": n(h.celebration), "temptationBundle": n(h.temptationBundle),
@@ -40,7 +40,7 @@ enum Exporter {
                 "healthMetric": n(h.healthMetric), "healthThreshold": n(h.healthThreshold), "healthWorkoutType": n(h.healthWorkoutType),
                 "healthDeclined": h.healthDeclined,
                 "setbackPlans": h.setbackPlans, "systemFocusConfirmed": h.systemFocusConfirmed, "sectionNotes": h.sectionNotes,
-                "isAnchor": h.isAnchor,
+                "isAnchor": h.isAnchor, "masteredAt": d(h.masteredAt),
                 "pausedAt": d(h.pausedAt), "archivedAt": d(h.archivedAt), "createdAt": d(h.createdAt), "updatedAt": d(h.updatedAt),
                 "phases": h.sortedPhases.map { p -> [String: Any] in
                     ["id": p.uid, "phaseNumber": p.phaseNumber, "targetText": p.targetText, "definitionOfDone": n(p.definitionOfDone),
@@ -102,7 +102,12 @@ enum Exporter {
             "version": 1,
             "exportedAt": iso.string(from: Date()),
             "user": ["name": n(profile.name), "timezone": profile.timezone, "personalContext": n(profile.personalContext),
-                     "assessment": n(profile.assessment), "createdAt": d(profile.createdAt)],
+                     "lifePurpose": n(profile.lifePurpose),
+                     "assessment": n(profile.assessment), "createdAt": d(profile.createdAt),
+                     "remindersEnabled": profile.remindersEnabled, "habitRemindersEnabled": profile.habitRemindersEnabled,
+                     "digestEnabled": profile.digestEnabled, "digestTime": profile.digestTime,
+                     "checkInNudgeEnabled": profile.checkInNudgeEnabled, "checkInTime": profile.checkInTime,
+                     "anchorLimit": profile.anchorLimit, "ratingNudgeEnabled": profile.ratingNudgeEnabled],
             "workstations": [[
                 "id": wsId, "compassDraft": json(profile.compassDraft), "momentumInsights": n(profile.momentumInsights),
                 "momentumInsightsAt": d(profile.momentumInsightsAt), "goals": goals, "checkIns": checkIns,

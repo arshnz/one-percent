@@ -43,6 +43,7 @@ struct ImportView: View {
                 p.timezone = TimeZone.current.identifier
                 ctx.insert(p)
                 try? ctx.save()
+                Compass.seedDomains(ctx)
             }
             .controlSize(.large)
         }

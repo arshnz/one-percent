@@ -95,13 +95,26 @@ enum AIEngine {
     /// A multi-turn chat as one prompt: the conversation so far, then the
     /// latest message to answer. Old turns drop first when space runs short.
     static func chatPrompt(_ messages: [ChatMessage], modelName: String, budget: Int) -> String {
-        guard let last = messages.last else { return "" }
-        var earlier = Array(messages.dropLast())
-        // The UI's opening line from the model isn't something the user said.
-        while earlier.first?.role == "model" && earlier.count > 1 && !earlier.contains(where: { $0.role == "user" }) { earlier.removeFirst() }
+        guard let last = messages.last else {
+            return "Reply as the \(modelName), following your instructions."
+        }
         func render(_ ms: [ChatMessage]) -> String {
             ms.map { "\($0.role == "user" ? "USER" : modelName.uppercased()): \($0.text)" }.joined(separator: "\n\n")
         }
+        // When the latest turn is from the model (e.g. hand-off before typing),
+        // keep true roles instead of mislabelling the model's reply as USER:.
+        if last.role != "user" {
+            var kept = messages
+            var history = render(kept)
+            while history.count > budget && kept.count > 1 {
+                kept.removeFirst()
+                history = render(kept)
+            }
+            return "The conversation so far:\n\n\(history)\n\nContinue the conversation as the \(modelName), following your instructions."
+        }
+        var earlier = Array(messages.dropLast())
+        // The UI's opening line from the model isn't something the user said.
+        while earlier.first?.role == "model" && earlier.count > 1 && !earlier.contains(where: { $0.role == "user" }) { earlier.removeFirst() }
         var history = render(earlier)
         while history.count + last.text.count > budget && !earlier.isEmpty {
             earlier.removeFirst()

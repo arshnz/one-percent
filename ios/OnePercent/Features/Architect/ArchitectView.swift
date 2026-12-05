@@ -29,18 +29,22 @@ struct ArchitectView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Toasts.self) private var toasts
     @Query(sort: \Goal.createdAt) private var goals: [Goal]
-    @Query(filter: #Predicate<Habit> { $0.archivedAt == nil }) private var live: [Habit]
+    @Query(filter: #Predicate<Habit> { $0.archivedAt == nil && $0.pausedAt == nil }) private var live: [Habit]
     @Query private var profiles: [Profile]
 
     @State private var d = HabitDraft()
     @State private var removedPhaseUids: [String] = []
     @State private var confirmDelete = false
+    @State private var confirmPause = false
+    @State private var confirmDiscard = false
+    @State private var initialSnapshot = ""
     @State private var loaded = false
     @State private var showFineTune = false
     @State private var showDetails = false
     @State private var editingBlank: SentenceBlank?
     @State private var goToDetails = false
     @State private var handOff: HandOff?
+    @State private var showNextPhase = false
 
     private var editing: Habit? { seed.habit }
     private var breaking: Bool { d.breaking }
@@ -77,9 +81,16 @@ struct ArchitectView: View {
             .navigationDestination(isPresented: $showDetails) { detailsStep }
         }
         .onAppear(perform: load)
+        .interactiveDismissDisabled(hasUnsavedChanges)
         .sheet(item: $editingBlank, onDismiss: {
             // Finishing the last blank of a new habit moves straight on.
-            if goToDetails { goToDetails = false; showDetails = true }
+            if goToDetails {
+                goToDetails = false
+                if d.breaking && d.replacementAction.trimmed.isEmpty && !d.action.trimmed.isEmpty {
+                    d.replacementAction = d.action.trimmed
+                }
+                showDetails = true
+            }
         }) { blank in
             BlankEditor(start: blank, d: $d, existingActions: existingActions, allowAmount: needsTarget) {
                 if editing == nil && sentenceMissing.isEmpty && !atCap { goToDetails = true }
@@ -88,10 +99,47 @@ struct ArchitectView: View {
         .sheet(item: $handOff) { h in
             HandOffSheet(handOff: h) { pasted in applyPasted(pasted) }
         }
+        .sheet(isPresented: $showNextPhase) {
+            if let h = editing {
+                let last = h.sortedPhases.last
+                NextPhaseSheet(
+                    habitTitle: h.title, action: h.action, nextPhaseNumber: (last?.phaseNumber ?? 1) + 1,
+                    taper: h.kind == "break" && h.breakMode == "taper",
+                    initialDailyLimit: max(0, (last?.dailyLimit ?? 1) - 1),
+                    onSave: { target, done, count, limit in
+                        do {
+                            try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, dailyLimit: limit, ctx: ctx)
+                            d = HabitDraft(h)
+                            toasts.show("Next phase set — onward.")
+                            showNextPhase = false
+                        } catch { toasts.error(error.localizedDescription) }
+                    },
+                    onInduct: {
+                        do {
+                            try DailyLoop.induct(h, ctx: ctx)
+                            toasts.show("Into the Hall of Fame. A slot’s free for your next habit.", icon: "trophy.fill")
+                            showNextPhase = false
+                            dismiss()
+                        } catch { toasts.error(error.localizedDescription) }
+                    },
+                    onClose: { showNextPhase = false }
+                )
+            }
+        }
         .confirmationDialog("Delete this habit?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete habit", role: .destructive) { archive() }
         } message: {
             Text("It leaves Today and Momentum. Every vote you already cast stays on your compound curve.")
+        }
+        .confirmationDialog(editing?.pausedAt != nil ? "Resume this habit?" : "Pause this habit?", isPresented: $confirmPause, titleVisibility: .visible) {
+            Button(editing?.pausedAt != nil ? "Resume" : "Pause") { togglePause() }
+        } message: {
+            Text(editing?.pausedAt != nil
+                 ? "It’ll return to Today and resume reminding you."
+                 : "It’ll drop off Today and stop reminding you until you resume it — any unsaved edits in this sheet won’t be kept.")
+        }
+        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { dismiss() }
         }
     }
 
@@ -136,11 +184,18 @@ struct ArchitectView: View {
         .background(Theme.bg)
         .navigationTitle(breaking ? "Break a habit" : "New habit")
         .inlineTitle()
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { requestCancel() } } }
         .safeAreaInset(edge: .bottom) {
             bottomBar(missing: [], label: sentenceMissing.isEmpty ? "Next: the details" : "Fill in your habit", enabled: !atCap,
                       note: atCap ? "You’re already running \(HabitDesign.maxHabits) habits — pause or archive one first." : nil) {
-                if let first = firstEmptyBlank { editingBlank = first } else { showDetails = true }
+                if let first = firstEmptyBlank {
+                    editingBlank = first
+                } else {
+                    if d.breaking && d.replacementAction.trimmed.isEmpty && !d.action.trimmed.isEmpty {
+                        d.replacementAction = d.action.trimmed
+                    }
+                    showDetails = true
+                }
             }
         }
     }
@@ -183,7 +238,7 @@ struct ArchitectView: View {
                 repeatSection
                 if needsTarget { checkSection }
                 reminderSection
-                if !activeGoals.isEmpty { goalSection }
+                if !activeGoals.isEmpty || d.goal != nil { goalSection }
                 fineTuneSection
                 claudeRow.padding(.top, 20)
                 if editing != nil { editActions.padding(.top, 12) }
@@ -197,7 +252,7 @@ struct ArchitectView: View {
         .navigationTitle(editing == nil ? "Details" : "Edit habit")
         .inlineTitle()
         .toolbar {
-            if editing != nil { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            if editing != nil { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { requestCancel() } } }
         }
         .safeAreaInset(edge: .bottom) {
             bottomBar(missing: missing, label: editing == nil ? (breaking ? "Start breaking this habit" : "Create habit") : "Save changes",
@@ -241,14 +296,35 @@ struct ArchitectView: View {
     /// doesn't read inside "I will skip the scroll…".
     @ViewBuilder private var targetSection: some View {
         if !breaking {
+            if needsTarget {
+                section("How much", trailing: "Optional") {
+                    Button { editingBlank = .amount } label: {
+                        HStack {
+                            Text(d.targetText.trimmed.nonEmpty ?? "No amount set — tap to add (e.g. 10 minutes)")
+                                .font(.ui(15))
+                                .foregroundStyle(d.targetText.trimmed.isEmpty ? Theme.faint : Theme.ink)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.ui(12, weight: .semibold)).foregroundStyle(Theme.faint)
+                        }
+                        .padding(12)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             section("On a hard day", trailing: "Optional") {
                 label("The 2-minute version")
                 failSafeField
             }
         } else if editing != nil && !needsTarget {
             section("Milestone") {
-                Text("This habit’s current phase has graduated. Set the next milestone from its detail card on Today.")
+                Text("This habit’s current phase has graduated.")
                     .font(.ui(13)).foregroundStyle(Theme.faint)
+                Button { showNextPhase = true } label: {
+                    Label("Choose next step", systemImage: "stairs")
+                }
+                .buttonStyle(SecondaryButtonStyle())
             }
         } else {
             section(taper ? "Daily cap" : "Milestone", trailing: "Optional") {
@@ -319,6 +395,10 @@ struct ArchitectView: View {
                  ? "No check, no end date. For habits you keep for life — sleep on time, say."
                  : "After \(d.targetCount) \(reps) you’ll check whether it feels automatic, then step up.")
                 .font(.ui(12)).foregroundStyle(Theme.faint)
+            if d.ongoing && !d.extraPhases.isEmpty {
+                Text("Switching to Lifelong will remove your \(d.extraPhases.count) planned later \(d.extraPhases.count == 1 ? "step" : "steps") when you save.")
+                    .font(.ui(12)).foregroundStyle(Theme.amber)
+            }
         }
     }
 
@@ -332,7 +412,7 @@ struct ArchitectView: View {
     /// The 2-minute version (or, breaking, the 2-minute resist). Optional: the
     /// fail-safe vote works either way; naming it just makes it easier to reach for.
     @ViewBuilder private var failSafeField: some View {
-        TextField(breaking ? "put my phone face-down and take 3 breaths" : "put on my running shoes", text: $d.failSafeAction, axis: .vertical)
+        TextField(breaking ? "put my phone face-down, 3 slow breaths" : "put on my running shoes", text: $d.failSafeAction, axis: .vertical)
             .inputBox()
         if !d.failSafeAction.trimmed.isEmpty && !Concreteness.failSafeIsTiny(d.failSafeAction) {
             Text("That looks bigger than two minutes — shrink it to one tiny action.")
@@ -577,8 +657,14 @@ struct ArchitectView: View {
                     section(breaking ? "Later milestones" : "Later steps") {
                         Text(d.ongoing
                              ? "Lifelong habits don’t step up, so there are no later steps. Pick a check length — 14, 21, 30 or 66 — to add some."
-                             : "Every step so far has graduated. Set the next one from the habit on Today.")
+                             : "Every step so far has graduated.")
                             .font(.ui(12)).foregroundStyle(Theme.faint)
+                        if !d.ongoing && editing != nil {
+                            Button { showNextPhase = true } label: {
+                                Label("Choose next step", systemImage: "stairs")
+                            }
+                            .buttonStyle(SecondaryButtonStyle())
+                        }
                     }
                 }
                 setbackPlans
@@ -653,13 +739,21 @@ struct ArchitectView: View {
         section("Setback plans") {
             Text("When you miss a day, your if–then plan shows up in the habit’s detail.")
                 .font(.ui(12)).foregroundStyle(Theme.faint)
-            ForEach(d.setbacks.indices, id: \.self) { i in
+            ForEach(Array(d.setbacks.enumerated()), id: \.offset) { i, _ in
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 6) {
-                        InlineField(prefix: "If", placeholder: "the day gets away from me", text: $d.setbacks[i].obstacle)
-                        InlineField(prefix: "then I will", placeholder: "do the 2-minute version before bed", text: $d.setbacks[i].plan)
+                        InlineField(prefix: "If", placeholder: "the day gets away from me", text: Binding(
+                            get: { i < d.setbacks.count ? d.setbacks[i].obstacle : "" },
+                            set: { if i < d.setbacks.count { d.setbacks[i].obstacle = $0 } }
+                        ))
+                        InlineField(prefix: "then I will", placeholder: "do the 2-minute version before bed", text: Binding(
+                            get: { i < d.setbacks.count ? d.setbacks[i].plan : "" },
+                            set: { if i < d.setbacks.count { d.setbacks[i].plan = $0 } }
+                        ))
                     }
-                    Button(role: .destructive) { d.setbacks.remove(at: i) } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
+                    Button(role: .destructive) {
+                        if i < d.setbacks.count { d.setbacks.remove(at: i) }
+                    } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
                         .foregroundStyle(Theme.faint)
                         .accessibilityLabel("Remove setback plan")
                 }
@@ -681,24 +775,53 @@ struct ArchitectView: View {
     /// yourself; Health fills in past days you forgot to log.
     private var healthLink: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Apple Health", selection: Binding(get: { d.healthMetric }, set: { new in
-                d.healthMetric = new
-                d.healthWorkoutType = ""
-                guard let m = HealthMetric(rawValue: new) else { return }
-                d.healthThreshold = m.defaultThreshold
-                Task { try? await HealthSync.requestAccess() }
-            })) {
-                Text("Off").tag("")
-                ForEach(HealthMetric.allCases) { Label($0.label, systemImage: $0.icon).tag($0.rawValue) }
+            HStack(spacing: 12) {
+                Text("Metric").font(.ui(14, weight: .medium)).foregroundStyle(Theme.ink)
+                Spacer(minLength: 0)
+                Menu {
+                    Button("Off") {
+                        d.healthMetric = ""
+                        d.healthWorkoutType = ""
+                    }
+                    ForEach(HealthMetric.allCases) { m in
+                        Button {
+                            d.healthMetric = m.rawValue
+                            d.healthWorkoutType = ""
+                            d.healthThreshold = m.defaultThreshold
+                            Task {
+                                do { try await HealthSync.requestAccess() }
+                                catch { toasts.error("Couldn’t access Apple Health — check permissions in Settings.") }
+                            }
+                        } label: { Label(m.label, systemImage: m.icon) }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(HealthMetric(rawValue: d.healthMetric)?.label ?? "Off")
+                            .font(.ui(14)).foregroundStyle(d.healthMetric.isEmpty ? Theme.faint : Theme.ink2)
+                        Image(systemName: "chevron.up.chevron.down").font(.ui(10)).foregroundStyle(Theme.faint)
+                    }
+                    .frame(minHeight: 36)
+                }
             }
-            .pickerStyle(.menu)
             if let m = HealthMetric(rawValue: d.healthMetric) {
                 if m == .workout {
-                    Picker("Workout type", selection: $d.healthWorkoutType) {
-                        Text("Any workout").tag("")
-                        ForEach(HealthMetric.workoutTypes, id: \.key) { Text($0.label).tag($0.key) }
+                    HStack(spacing: 12) {
+                        Text("Workout type").font(.ui(14, weight: .medium)).foregroundStyle(Theme.ink)
+                        Spacer(minLength: 0)
+                        Menu {
+                            Button("Any workout") { d.healthWorkoutType = "" }
+                            ForEach(HealthMetric.workoutTypes, id: \.key) { wt in
+                                Button(wt.label) { d.healthWorkoutType = wt.key }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(HealthMetric.workoutTypes.first { $0.key == d.healthWorkoutType }?.label ?? "Any workout")
+                                    .font(.ui(14)).foregroundStyle(Theme.ink2)
+                                Image(systemName: "chevron.up.chevron.down").font(.ui(10)).foregroundStyle(Theme.faint)
+                            }
+                            .frame(minHeight: 36)
+                        }
                     }
-                    .pickerStyle(.menu)
                 }
                 if m.hasThreshold {
                     Stepper(value: $d.healthThreshold, in: m.range, step: m.step) {
@@ -716,15 +839,7 @@ struct ArchitectView: View {
 
     private var editActions: some View {
         HStack {
-            Button {
-                guard let h = editing else { return }
-                do {
-                    let pausing = h.pausedAt == nil
-                    try DailyLoop.setPaused(h, pausing, ctx: ctx)
-                    toasts.show(pausing ? "Paused. Resume it anytime from Today." : "Resumed — this habit’s live again.")
-                    dismiss()
-                } catch { toasts.error("Could not update this habit") }
-            } label: {
+            Button { confirmPause = true } label: {
                 Label(editing?.pausedAt != nil ? "Resume habit" : "Pause habit", systemImage: editing?.pausedAt != nil ? "play.circle" : "pause.circle")
                     .frame(minHeight: 44)
             }
@@ -738,6 +853,34 @@ struct ArchitectView: View {
 
     // MARK: Actions
 
+    private func draftFingerprint(_ x: HabitDraft) -> String {
+        [
+            x.kind, x.title, x.action, x.targetText, x.whyText, x.cueType, x.anchorRoutine, x.cueTime, x.cueLocation,
+            x.failSafeAction, x.celebration, x.temptationBundle, x.avoidTrigger, x.replacementAction, x.frictionDevice,
+            x.scheduleType, "\(x.days)", "\(x.timesPerWeek)", "\(x.targetCount)", "\(x.dailyLimit)",
+            x.reminderTime, "\(x.reminderEnabled)", x.healthMetric, "\(x.healthThreshold)", x.healthWorkoutType,
+            x.goal?.uid ?? "", "\(x.setbacks)", "\(x.extraPhases.map { "\($0.targetText)|\($0.targetCount)|\($0.dailyLimit)" })",
+        ].joined(separator: "§")
+    }
+
+    private var hasUnsavedChanges: Bool {
+        loaded && draftFingerprint(d) != initialSnapshot
+    }
+
+    private func requestCancel() {
+        if hasUnsavedChanges { confirmDiscard = true } else { dismiss() }
+    }
+
+    private func togglePause() {
+        guard let h = editing else { return }
+        do {
+            let pausing = h.pausedAt == nil
+            try DailyLoop.setPaused(h, pausing, ctx: ctx)
+            toasts.show(pausing ? "Paused. Resume it anytime from Today." : "Resumed — this habit’s live again.")
+            dismiss()
+        } catch { toasts.error(error.localizedDescription) }
+    }
+
     private func load() {
         guard !loaded else { return }
         loaded = true
@@ -746,6 +889,7 @@ struct ArchitectView: View {
         } else {
             d.goal = seed.goal
         }
+        initialSnapshot = draftFingerprint(d)
     }
 
     private func save() {
@@ -915,7 +1059,7 @@ struct HabitSentence: View {
     static func identityText(_ title: String) -> String? {
         var t = title.trimmed
         for o in ["I am ", "I’m ", "I'm "] where t.hasPrefix(o) { t = String(t.dropFirst(o.count)); break }
-        if t.hasSuffix(".") { t.removeLast() }
+        while t.hasSuffix(".") { t = String(t.dropLast()).trimmed }
         return t.nonEmpty
     }
 }

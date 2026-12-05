@@ -101,7 +101,7 @@ func runDesignOp(_ o: [String: Any], ctx: ModelContext, now: Date) -> [String: A
         case "createHabit":
             var d = HabitDraft()
             applyForm(o["form"] as! [String: Any], to: &d, goals: goals)
-            try HabitDesign.create(d, now: now, ctx: ctx)
+            try HabitDesign.create(d, now: now, countPausedInCap: true, ctx: ctx)
         case "editHabit":
             let h = byTitle(o["title"] as! String)
             var d = HabitDraft(h)

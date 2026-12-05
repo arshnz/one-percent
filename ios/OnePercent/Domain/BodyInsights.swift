@@ -34,16 +34,22 @@ nonisolated enum BodyInsights {
         return String(format: "%02d:%02d", m / 60, m % 60)
     }
 
-    nonisolated static func fmtMetric(_ k: BodyMetric, _ v: Double) -> String {
+    nonisolated static func fmtMetric(_ k: BodyMetric, _ v: Double, legacyCopy: Bool = true) -> String {
         if k == .sleepMinutes {
-            let a = abs(v)
-            return "\(Int((a / 60).rounded(.down)))h \(String(format: "%02d", Int(Stats.jsRound(a.truncatingRemainder(dividingBy: 60)))))m"
+            if legacyCopy {
+                let a = abs(v)
+                return "\(Int((a / 60).rounded(.down)))h \(String(format: "%02d", Int(Stats.jsRound(a.truncatingRemainder(dividingBy: 60)))))m"
+            }
+            let total = Int(abs(v).rounded())
+            return "\(total / 60)h \(String(format: "%02d", total % 60))m"
         }
-        return Stats.toFixed(abs(v), k.precision)
+        let num = Stats.toFixed(abs(v), k.precision)
+        if !legacyCopy, !k.unit.isEmpty { return "\(num) \(k.unit)" }
+        return num
     }
 
     // 1. When you fall asleep — the part of sleep you actually choose.
-    nonisolated static func sleepRegularity(_ days: [BodySample]) -> [Finding] {
+    nonisolated static func sleepRegularity(_ days: [BodySample], legacyCopy: Bool = true) -> [Finding] {
         let fractions = days.compactMap(\.sleepStartMin).filter(\.isFinite).map { $0 / 1440 }
         guard fractions.count >= minDays, let c = Stats.circularStats(fractions) else { return [] }
         let sd = Stats.circularSdMinutes(c.resultant)
@@ -51,16 +57,17 @@ nonisolated enum BodyInsights {
             : sd <= 50 ? "reasonably steady"
             : sd <= 75 ? "drifting by more than an hour either way"
             : "very scattered"
+        let device = legacyCopy ? "Garmin" : "Your watch"
         return [Finding(
             kind: "sleep_regularity",
             headline: "You fall asleep around \(fmtClock(c.meanFraction * 1440)), give or take \(Int(Stats.jsRound(sd))) minutes",
-            detail: "Across \(fractions.count) nights that spread is \(verdict). Garmin scores how long and how deeply you slept but never when you started — and the start is the part you actually choose.",
+            detail: "Across \(fractions.count) nights that spread is \(verdict). \(device) scores how long and how deeply you slept but never when you started — and the start is the part you actually choose.",
             pValue: nil, metric: nil
         )]
     }
 
     // 2. What each kind of session costs your body, one and two days later.
-    nonisolated static func activityImpact(_ days: [BodySample], _ activities: [ActivitySample]) -> [Finding] {
+    nonisolated static func activityImpact(_ days: [BodySample], _ activities: [ActivitySample], legacyCopy: Bool = true) -> [Finding] {
         let byDate = Dictionary(days.map { ($0.date, $0) }, uniquingKeysWith: { a, _ in a })
         let allDates = days.map(\.date).sorted()
         var typeOrder: [String] = []
@@ -101,7 +108,7 @@ nonisolated enum BodyInsights {
             let better = c.metric.lowerIsBetter ? diff < 0 : diff > 0
             return Finding(
                 kind: "activity_impact",
-                headline: "\(c.lag == 1 ? "The day after" : "Two days after") \(c.type.replacingOccurrences(of: "_", with: " ")), your \(c.metric.inline) is \(fmtMetric(c.metric, diff)) \(diff < 0 ? "lower" : "higher")",
+                headline: "\(c.lag == 1 ? "The day after" : "Two days after") \(c.type.replacingOccurrences(of: "_", with: " ")), your \(c.metric.inline) is \(fmtMetric(c.metric, diff, legacyCopy: legacyCopy)) \(diff < 0 ? "lower" : "higher")",
                 detail: "Compared with days that had no session in the previous 48 hours (\(c.after.count) vs \(c.rest.count) days). "
                     + (better ? "That is the direction you would want." : "That is the cost of the session — worth knowing when you plan the next one."),
                 pValue: ps[i], metric: c.metric
@@ -110,7 +117,7 @@ nonisolated enum BodyInsights {
     }
 
     // 3. "Your worst sleep is Friday, every Friday."
-    nonisolated static func weekdayPatterns(_ days: [BodySample]) -> [Finding] {
+    nonisolated static func weekdayPatterns(_ days: [BodySample], legacyCopy: Bool = true) -> [Finding] {
         let names = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"]
         struct Candidate { let metric: BodyMetric; let wd: Int; let on: [Double]; let off: [Double] }
         var candidates: [Candidate] = []
@@ -132,7 +139,7 @@ nonisolated enum BodyInsights {
             let diff = Stats.median(c.on) - Stats.median(c.off)
             return Finding(
                 kind: "weekday",
-                headline: "\(names[c.wd]) are different: \(c.metric.inline) runs \(fmtMetric(c.metric, diff)) \(diff < 0 ? "lower" : "higher")",
+                headline: "\(names[c.wd]) are different: \(c.metric.inline) runs \(fmtMetric(c.metric, diff, legacyCopy: legacyCopy)) \(diff < 0 ? "lower" : "higher")",
                 detail: "Across \(c.on.count) \(names[c.wd].lowercased()) against \(c.off.count) other days. A weekly rhythm is usually something in your calendar rather than something in your body.",
                 pValue: ps[i], metric: c.metric
             )
@@ -142,7 +149,7 @@ nonisolated enum BodyInsights {
     // 4. "Your resting heart rate stepped up in mid-June and never came back."
     // The null is the same max-over-all-splits statistic on shuffled data, so
     // searching for the biggest split is priced into the p-value.
-    nonisolated static func baselineShifts(_ days: [BodySample], seed: Int = 4242) -> [Finding] {
+    nonisolated static func baselineShifts(_ days: [BodySample], seed: Int = 4242, legacyCopy: Bool = true) -> [Finding] {
         let minSegment = 21
         var out: [Finding] = []
         for metric in [BodyMetric.restingHr, .hrvNight] {
@@ -183,7 +190,7 @@ nonisolated enum BodyInsights {
             out.append(Finding(
                 kind: "baseline_shift",
                 headline: "Your \(metric.inline) baseline \(rose ? "stepped up" : "stepped down") around \(DateText.formatted(series[observed.idx].0, "d MMMM"))",
-                detail: "\(fmtMetric(metric, before)) before, \(fmtMetric(metric, after)) after — and it has not gone back. "
+                detail: "\(fmtMetric(metric, before, legacyCopy: legacyCopy)) before, \(fmtMetric(metric, after, legacyCopy: legacyCopy)) after — and it has not gone back. "
                     + (better ? "Whatever changed then is worth keeping." : "Something changed around then. Only you know what; the data just knows when."),
                 pValue: p, metric: metric
             ))
@@ -191,13 +198,14 @@ nonisolated enum BodyInsights {
         return out
     }
 
-    /// Everything, over the last year.
-    nonisolated static func compute(days all: [BodySample], activities: [ActivitySample], now: Date, tz: String, windowDays: Int = 365) -> (days: Int, findings: [Finding]) {
+    /// Everything, over the last year. Pass `legacyCopy: false` in the live UI
+    /// for units (bpm/ms), device-neutral sleep copy, and 60-minute rollover rounding.
+    nonisolated static func compute(days all: [BodySample], activities: [ActivitySample], now: Date, tz: String, windowDays: Int = 365, legacyCopy: Bool = true) -> (days: Int, findings: [Finding]) {
         let today = LocalDate.of(now, tz: tz)
         let from = LocalDate.of(now.addingTimeInterval(-Double(windowDays) * 86_400), tz: tz)
         let days = all.filter { $0.date >= from && $0.date <= today }
         let acts = activities.filter { $0.localDate >= from && $0.localDate <= today }
         guard days.count >= minDays else { return (days.count, []) }
-        return (days.count, sleepRegularity(days) + activityImpact(days, acts) + weekdayPatterns(days) + baselineShifts(days))
+        return (days.count, sleepRegularity(days, legacyCopy: legacyCopy) + activityImpact(days, acts, legacyCopy: legacyCopy) + weekdayPatterns(days, legacyCopy: legacyCopy) + baselineShifts(days, legacyCopy: legacyCopy))
     }
 }

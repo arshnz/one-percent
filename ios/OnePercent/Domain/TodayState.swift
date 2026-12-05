@@ -127,15 +127,32 @@ enum TodayState {
         h.habit.isAnchor && tier(h, weekday: weekday) < 2
     }
 
-    /// Pinned anchors first, then tier; within "asked for today", ones in
-    /// danger (missed the previous day they owed) first. Otherwise creation
-    /// order — a stable sort.
+    /// Minutes since midnight (0–1439) for chronological ordering on Today:
+    /// alarm/reminder time if enabled, else a time-based cue, else nil.
+    static func timeOfDayMinutes(_ h: Habit) -> Int? {
+        if h.reminderEnabled, let m = LocalDate.parseHHMM(h.reminderTime) { return m }
+        if h.cueType == "time", let m = LocalDate.parseHHMM(h.cueTime) { return m }
+        return nil
+    }
+
+    /// Pinned anchors first, then tier; within each group, chronological by
+    /// reminder/cue time of day (morning → evening, untimed after), then danger,
+    /// then creation order — a stable sort.
     static func sorted(_ p: TodayPayload) -> [HabitToday] {
         p.habits.enumerated().sorted { a, b in
             let ap = pinned(a.element, weekday: p.weekday), bp = pinned(b.element, weekday: p.weekday)
             if ap != bp { return ap }
             let at = tier(a.element, weekday: p.weekday), bt = tier(b.element, weekday: p.weekday)
             if at != bt { return at < bt }
+            let am = timeOfDayMinutes(a.element.habit), bm = timeOfDayMinutes(b.element.habit)
+            if am != bm {
+                switch (am, bm) {
+                case let (x?, y?): return x < y
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: break
+                }
+            }
             if at == 0 && a.element.wasPreviousMissed != b.element.wasPreviousMissed { return a.element.wasPreviousMissed }
             return a.offset < b.offset
         }.map(\.element)

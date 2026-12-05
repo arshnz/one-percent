@@ -156,10 +156,6 @@ struct CompoundCurveCard: View {
             }
         }
         .chartXSelection(value: $selectedDay)
-        .chartOverlay { _ in
-            // The two projection end labels, pinned to the right edge.
-            GeometryReader { _ in EmptyView() }
-        }
         .accessibilityLabel("Compound curve at \(Compound.format(m.current))")
     }
 
@@ -193,7 +189,8 @@ struct CompoundCurveCard: View {
                     : Text("")))
                     .font(.ui(14)).foregroundStyle(Theme.ink2)
                 if m.weeklyActive > 0 {
-                    Text("The dashed lines assume you keep hitting \(data.consistency.rhythm)% of your days for a year — a projection, not a promise.")
+                    let horizon = rangeDays <= 100 ? "3 months" : rangeDays <= 200 ? "6 months" : "a year"
+                    Text("The dashed lines assume you keep hitting \(data.consistency.rhythm)% of your days for \(horizon) — a projection, not a promise.")
                         .font(.ui(12)).foregroundStyle(Theme.faint)
                 }
             }

@@ -123,8 +123,8 @@ enum DailyLoop {
             entry.habit = h
             entry.missReasons = "[]"
         }
-        entry.quantity = quantity
-        entry.goldilocks = goldilocks
+        if quantity != nil || goldilocks == nil { entry.quantity = quantity }
+        if goldilocks != nil || quantity == nil { entry.goldilocks = goldilocks }
         entry.phase = phase
         entry.source = source ?? keptSource
         if let missReasons { entry.missReasons = JSONText.encode(missReasons) }
@@ -188,6 +188,10 @@ enum DailyLoop {
     /// decaying rhythm, but keep their full history.
     static func setPaused(_ h: Habit, _ paused: Bool, now: Date = Date(), ctx: ModelContext) throws {
         guard h.archivedAt == nil else { return }
+        if !paused && h.pausedAt != nil {
+            let active = try ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil && $0.pausedAt == nil })).count
+            guard active < HabitDesign.maxHabits else { throw HabitDesign.DesignError.atCap }
+        }
         h.pausedAt = paused ? now : nil
         h.updatedAt = now
         try ctx.save()
@@ -207,7 +211,7 @@ enum DailyLoop {
     /// Out of the Hall of Fame and back onto Today, if there's a free slot.
     static func bringBack(_ h: Habit, now: Date = Date(), ctx: ModelContext) throws {
         guard h.masteredAt != nil else { return }
-        let live = try ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil })).count
+        let live = try ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil && $0.pausedAt == nil })).count
         guard live < HabitDesign.maxHabits else { throw HabitDesign.DesignError.atCap }
         h.masteredAt = nil
         h.archivedAt = nil
@@ -223,7 +227,7 @@ enum DailyLoop {
     static func setAnchor(_ h: Habit, _ on: Bool, now: Date = Date(), ctx: ModelContext) throws -> AnchorResult {
         if on && !h.isAnchor {
             let limit = try ctx.fetch(FetchDescriptor<Profile>()).first?.anchorLimit ?? 3
-            let live = try ctx.fetch(FetchDescriptor<Habit>()).filter { $0.isAnchor && $0.archivedAt == nil }
+            let live = try ctx.fetch(FetchDescriptor<Habit>()).filter { $0.isAnchor && $0.archivedAt == nil && $0.pausedAt == nil }
             if live.count >= limit { return .full(limit: limit) }
         }
         guard h.isAnchor != on else { return on ? .set : .cleared }

@@ -8,6 +8,12 @@ struct HabitCardView: View {
     let item: HabitToday
     let today: String
     let weekday: Int
+    /// True when viewing Tomorrow / Future: inspect details, don't log yet.
+    var readOnly = false
+    /// False when viewing Yesterday / Past so copy and edit windows stay accurate.
+    var isActualToday = true
+    /// Real current calendar date in the user's timezone (defaults to `today`).
+    var actualToday: String? = nil
     var onEdit: ((Habit) -> Void)?
     /// Called after anything is written, so the Launchpad can replan reminders.
     let onChanged: () -> Void
@@ -67,8 +73,11 @@ struct HabitCardView: View {
     private var reps: Int { item.completedReps }
     private var goal: Int { item.phase?.targetCount ?? 0 }
     private var checkDue: Bool { item.automaticity.eligible && item.automaticity.due }
+    /// The final phase graduated and the user tapped "Later" on NextPhaseSheet.
+    private var needsNextPhase: Bool { item.phase?.status == "graduated" }
     private var accent: Color { Theme.accent(for: h) }
     private var wp: WeekProgress? { item.weekProgress }
+    private var editAnchorToday: String { actualToday ?? today }
 
     private var isRequiredToday: Bool {
         if let wp { return wp.obligatedToday }
@@ -78,7 +87,7 @@ struct HabitCardView: View {
 
     /// A weekly habit with reps still to give is open, not off.
     private var isGrayedOut: Bool { wp.map { $0.remaining == 0 && !done } ?? (!isRequiredToday && !done) }
-    private var danger: Bool { isRequiredToday && !done && item.wasPreviousMissed && !bannerDismissed }
+    private var danger: Bool { !readOnly && isRequiredToday && !done && item.wasPreviousMissed && !bannerDismissed }
     private var bannerDismissed: Bool { JSONText.decode([String: String].self, bannerDismissals, default: [:])[h.uid] == today }
 
     private func dismissBanner() {
@@ -95,9 +104,19 @@ struct HabitCardView: View {
             header
             Theme.line.frame(height: 1)
             Group {
-                if done { votedZone } else if relapsedToday { missedZone } else { openZone }
+                if readOnly {
+                    futureZone
+                } else if done {
+                    votedZone
+                } else if relapsedToday {
+                    missedZone
+                } else {
+                    openZone
+                }
             }
-            .padding(.horizontal, 24).padding(.vertical, 22)
+            .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 12)
+            cardFooter
+                .padding(.horizontal, 24).padding(.bottom, 20)
         }
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .card()
@@ -169,7 +188,9 @@ struct HabitCardView: View {
                 }
             }
             if item.previousMissNeedsReason, let d = item.previousMissDate {
-                Button("What got in the way yesterday?") { sheet = .reason(d) }.buttonStyle(LinkButtonStyle(color: Theme.red))
+                let yesterday = LocalDate.shift(today, by: -1)
+                let label = d == yesterday ? "What got in the way yesterday?" : "What got in the way \(DateText.weekday(d))?"
+                Button(label) { sheet = .reason(d) }.buttonStyle(LinkButtonStyle(color: Theme.red))
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 10)
@@ -218,7 +239,7 @@ struct HabitCardView: View {
             if let g = h.goal?.title {
                 Text("→ \(g)").font(.ui(12.5, weight: .medium)).foregroundStyle(Theme.gold).padding(.top, 4)
             }
-            WeekStripView(days: item.weekStrip, accent: accent) { sheet = .edit($0) }
+            WeekStripView(days: item.weekStrip, accent: accent, onEdit: readOnly ? nil : { sheet = .edit($0) })
             if let wp {
                 Text(weekCopy(wp))
                     .font(.ui(12, weight: .medium))
@@ -234,13 +255,15 @@ struct HabitCardView: View {
     }
 
     private func weekCopy(_ wp: WeekProgress) -> String {
-        if wp.remaining == 0 { return "\(wp.hits) of \(wp.quota) this week — done." }
+        let target = h.timesPerWeek ?? wp.quota
+        if wp.remaining == 0 { return "\(wp.hits) of \(target) this week — done." }
         if wp.obligatedToday {
-            return wp.daysLeft == 1
-                ? "\(wp.hits) of \(wp.quota) — last day to make it \(wp.quota)."
-                : "\(wp.hits) of \(wp.quota) — \(wp.remaining) left, \(wp.daysLeft) days to do them in."
+            if wp.daysLeft == 1 && wp.quota == target {
+                return "\(wp.hits) of \(target) — last day to make it \(target)."
+            }
+            return "\(wp.hits) of \(target) — \(wp.remaining) left, \(wp.daysLeft) \(wp.daysLeft == 1 ? "day" : "days") to do \(wp.remaining == 1 ? "it" : "them") in."
         }
-        return "\(wp.hits) of \(wp.quota) this week — \(wp.remaining) to go, \(wp.daysLeft) days left."
+        return "\(wp.hits) of \(target) this week — \(wp.remaining) to go, \(wp.daysLeft) \(wp.daysLeft == 1 ? "day" : "days") left."
     }
 
     private func quoteBar(_ text: String) -> some View {
@@ -295,6 +318,70 @@ struct HabitCardView: View {
         .buttonStyle(.plain)
     }
 
+    private var nextPhaseCTA: some View {
+        Button { sheet = .nextPhase } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "stairs").foregroundStyle(Theme.accent)
+                (Text("Phase cleared — ") + Text("choose your next step").fontWeight(.semibold) + Text(" or move to the Hall of Fame"))
+                    .font(.ui(13)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var futureZone: some View {
+        let line = TodayState.voteLine(action: h.action, target: target)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Eyebrow("Planned for \(DateText.shortDayMonth(today))", color: Theme.faint)
+                Spacer()
+                Text("Phase \(item.phase?.phaseNumber ?? 1)").font(.ui(12)).foregroundStyle(Theme.faint)
+            }
+            .padding(.bottom, 12)
+            if let m = h.healthMetric.flatMap(HealthMetric.init(rawValue:)), !breaking {
+                Label(m.rule(h.healthThreshold ?? m.defaultThreshold, workoutType: h.healthWorkoutType), systemImage: "heart")
+                    .font(.ui(12)).foregroundStyle(Theme.faint).padding(.bottom, 10)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(yesNo ? (h.checkQuestion?.trimmed.nonEmpty ?? target) : taper ? target : line.main)
+                    .font(.ui(16.5, weight: .semibold)).foregroundStyle(Theme.ink)
+                if !yesNo && !taper, let detail = line.detail {
+                    Text(detail).font(.ui(14)).foregroundStyle(Theme.ink2)
+                }
+                Text("A look ahead — you can log this when the day comes.")
+                    .font(.ui(12.5)).foregroundStyle(Theme.muted).padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+
+            if goal > 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    Tally(filled: min(reps, goal), total: goal, color: accent)
+                    Text("\(min(reps, goal)) of \(goal) \(breaking ? "clean days toward breaking free" : "votes toward who you’re becoming")")
+                        .font(.ui(12)).foregroundStyle(Theme.muted)
+                }
+                .padding(.top, 18)
+            }
+        }
+    }
+
+    private var cardFooter: some View {
+        VStack(spacing: 4) {
+            Button { confirmPause = true } label: {
+                Label("Too much right now? Pause this habit", systemImage: "pause.circle").font(.ui(12))
+            }
+            .foregroundStyle(Theme.faint).frame(maxWidth: .infinity).padding(.top, 4)
+            Button { confirmInduct = true } label: {
+                Label("Mastered it? Move to Hall of Fame", systemImage: "trophy").font(.ui(12))
+            }
+            .foregroundStyle(Theme.faint).frame(maxWidth: .infinity).padding(.top, 4)
+        }
+    }
+
     private var votedZone: some View {
         VStack(spacing: 0) {
             Image(systemName: "checkmark").font(.ui(22, weight: .bold)).foregroundStyle(Theme.onStatus)
@@ -334,6 +421,7 @@ struct HabitCardView: View {
                 Button("Undo") { clear(today) }.buttonStyle(LinkButtonStyle()).padding(.top, 12)
             }
             if checkDue { checkCTA.padding(.top, 12) }
+            else if needsNextPhase { nextPhaseCTA.padding(.top, 12) }
             if let c = h.celebration?.trimmed.nonEmpty {
                 Text("🎉 \(c)").font(.ui(13)).foregroundStyle(Theme.ink2)
                     .frame(maxWidth: .infinity).padding(11).background(Theme.panel, in: RoundedRectangle(cornerRadius: 11))
@@ -363,10 +451,11 @@ struct HabitCardView: View {
                  ? "One slip doesn’t erase your progress — your \(reps) clean \(reps == 1 ? "day" : "days") still stand. Never miss twice; tomorrow is the comeback."
                  : "An honest no is still data — your \(reps) \(reps == 1 ? "vote" : "votes") still stand. Never miss twice; tomorrow’s a fresh vote.")
                 .font(.ui(13.5)).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).frame(maxWidth: 270)
-            if JSONText.strings(item.todayLog?.missReasons).isEmpty {
+            if !(item.todayLog.map(MissReasons.isExplained) ?? false) {
                 Button("What got in the way?") { sheet = .reason(today) }.buttonStyle(LinkButtonStyle(color: Theme.red)).padding(.top, 10)
             }
             if checkDue { checkCTA.padding(.top, 12) }
+            else if needsNextPhase { nextPhaseCTA.padding(.top, 12) }
             Button(breaking ? "Undo — that wasn’t a relapse" : "Undo — I actually did it") { clear(today) }
                 .buttonStyle(LinkButtonStyle()).padding(.top, 8)
         }
@@ -386,6 +475,7 @@ struct HabitCardView: View {
                     .font(.ui(12)).foregroundStyle(Theme.faint).padding(.bottom, 10)
             }
             if checkDue { checkCTA.padding(.bottom, 12) }
+            else if needsNextPhase { nextPhaseCTA.padding(.bottom, 12) }
 
             if taper { taperPanel } else if yesNo { yesNoPanel } else { holdPanel }
 
@@ -409,26 +499,26 @@ struct HabitCardView: View {
                 .padding(.top, 16)
             }
 
-            if breaking && !yesNo {
-                Button("I slipped today — log a relapse") { relapse() }
-                    .buttonStyle(LinkButtonStyle(color: Theme.faint)).frame(maxWidth: .infinity).padding(.top, 12)
+            if !taper && !yesNo {
+                Button(breaking
+                       ? (isActualToday ? "I slipped today — log a relapse" : "Slipped — log a relapse")
+                       : (isActualToday ? "Not today — log a miss" : "Didn’t happen — log a miss")) {
+                    if breaking { relapse() } else { sayNo() }
+                }
+                .buttonStyle(LinkButtonStyle(color: Theme.faint)).frame(maxWidth: .infinity).padding(.top, 12)
             }
-            Button { confirmPause = true } label: {
-                Label("Too much right now? Pause this habit", systemImage: "pause.circle").font(.ui(12))
-            }
-            .foregroundStyle(Theme.faint).frame(maxWidth: .infinity).padding(.top, 10)
-            Button { confirmInduct = true } label: {
-                Label("Mastered it? Move to Hall of Fame", systemImage: "trophy").font(.ui(12))
-            }
-            .foregroundStyle(Theme.faint).frame(maxWidth: .infinity).padding(.top, 4)
         }
     }
 
     private var sectionLabel: String {
         if failSafe { return breaking ? "Resisted · still counts" : "Fail-safe · still counts" }
-        if isRequiredToday { return breaking ? "Today’s clean day" : "Today’s vote" }
-        if let wp { return wp.remaining > 0 ? "Optional today" : "Week complete" }
-        return "Not scheduled today"
+        if isRequiredToday {
+            if isActualToday { return breaking ? "Today’s clean day" : "Today’s vote" }
+            let day = DateText.weekday(today)
+            return breaking ? "\(day)’s clean day" : "\(day)’s vote"
+        }
+        if let wp { return wp.remaining > 0 ? (isActualToday ? "Optional today" : "Optional") : "Week complete" }
+        return isActualToday ? "Not scheduled today" : "Not scheduled"
     }
 
     private var holdPanel: some View {
@@ -526,9 +616,12 @@ struct HabitCardView: View {
         case .goldilocks:
             GoldilocksSheet(onRate: { rate($0) }, onClose: { sheet = nil })
         case .reason(let date):
+            let existing = DailyLoop.log(on: h, date: date)
             MissReasonSheet(
-                title: date == today ? "What got in the way?" : "What got in the way \(DateText.weekday(date))?",
+                title: date == today && isActualToday ? "What got in the way?" : "What got in the way \(DateText.weekday(date))?",
                 chips: MissReasons.chips(setbackPlans: h.setbackPlans),
+                initialReasons: JSONText.strings(existing?.missReasons),
+                initialNote: existing?.missNote ?? "",
                 onSave: { reasons, note in saveReason(date, reasons, note) },
                 onClose: {
                     sheet = nil
@@ -542,17 +635,20 @@ struct HabitCardView: View {
                 date: date, breaking: breaking, taper: taper, dailyLimit: item.phase?.dailyLimit ?? 0,
                 currentStatus: log?.status, currentQuantity: log?.quantity,
                 onSetStatus: { status in
-                    write { try DailyLoop.vote(h, status: status, date: date, today: today, ctx: ctx) }
-                    // A backfilled miss deserves the same "what got in the way?".
-                    sheet = status == "miss" ? .reason(date) : nil
+                    if write({ try DailyLoop.vote(h, status: status, date: date, today: editAnchorToday, ctx: ctx) }) {
+                        // A backfilled miss deserves the same "what got in the way?".
+                        sheet = status == "miss" ? .reason(date) : nil
+                    }
                 },
                 onSetCount: { n in
-                    write { try DailyLoop.vote(h, quantity: n, date: date, today: today, ctx: ctx) }
-                    sheet = nil
+                    if write({ try DailyLoop.vote(h, quantity: n, date: date, today: editAnchorToday, ctx: ctx) }) {
+                        sheet = n > (item.phase?.dailyLimit ?? 0) ? .reason(date) : nil
+                    }
                 },
                 onClear: {
-                    write { try DailyLoop.clear(h, date: date, today: today, ctx: ctx) }
-                    sheet = nil
+                    if write({ try DailyLoop.clear(h, date: date, today: editAnchorToday, ctx: ctx) }) {
+                        sheet = nil
+                    }
                 },
                 onClose: { sheet = nil }
             )
@@ -580,15 +676,18 @@ struct HabitCardView: View {
         case .nextPhase:
             NextPhaseSheet(
                 habitTitle: h.title, action: h.action, nextPhaseNumber: (item.phase?.phaseNumber ?? 1) + 1,
-                onSave: { target, done, count in
-                    write { try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, ctx: ctx) }
-                    toasts.show("Next phase set — onward.")
-                    sheet = nil
+                taper: taper, initialDailyLimit: max(0, (item.phase?.dailyLimit ?? 1) - 1),
+                onSave: { target, done, count, limit in
+                    if write({ try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, dailyLimit: limit, ctx: ctx) }) {
+                        toasts.show("Next phase set — onward.")
+                        sheet = nil
+                    }
                 },
                 onInduct: {
-                    write { try DailyLoop.induct(h, ctx: ctx) }
-                    toasts.show("Into the Hall of Fame. A slot’s free for your next habit.", icon: "trophy.fill")
-                    sheet = nil
+                    if write({ try DailyLoop.induct(h, ctx: ctx) }) {
+                        toasts.show("Into the Hall of Fame. A slot’s free for your next habit.", icon: "trophy.fill")
+                        sheet = nil
+                    }
                 },
                 onClose: { sheet = nil }
             )
@@ -597,19 +696,22 @@ struct HabitCardView: View {
 
     // MARK: Actions
 
-    private func write(_ body: () throws -> Void) {
+    @discardableResult
+    private func write(_ body: () throws -> Void) -> Bool {
         do {
             try body()
             onChanged()
+            return true
         } catch {
             toasts.error(error.localizedDescription)
+            return false
         }
     }
 
     private func complete() {
         guard !done else { return }
         var ready = false
-        write { ready = try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", today: today, ctx: ctx).ready }
+        guard write({ ready = try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", date: isActualToday ? nil : today, today: editAnchorToday, ctx: ctx).ready }) else { return }
         voteTick += 1
         confetti += 1
         if ready { toasts.show("This habit might be on autopilot — take the Automaticity Check.", icon: "sparkles") }
@@ -619,27 +721,29 @@ struct HabitCardView: View {
     }
 
     private func rate(_ g: String) {
-        write { try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", goldilocks: g, today: today, ctx: ctx) }
+        write { try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", quantity: item.todayLog?.quantity, goldilocks: g, date: isActualToday ? nil : today, today: editAnchorToday, ctx: ctx) }
         sheet = nil
     }
 
     private func relapse() {
-        write { try DailyLoop.vote(h, status: "miss", today: today, ctx: ctx) }
+        guard write({ try DailyLoop.vote(h, status: "miss", date: isActualToday ? nil : today, today: editAnchorToday, ctx: ctx) }) else { return }
         toasts.show("Relapse logged. Never miss twice — tomorrow’s clean day is the comeback.", icon: "sunrise")
         sheet = .reason(today)
     }
 
     private func sayNo() {
-        write { try DailyLoop.vote(h, status: "miss", today: today, ctx: ctx) }
+        guard write({ try DailyLoop.vote(h, status: "miss", date: isActualToday ? nil : today, today: editAnchorToday, ctx: ctx) }) else { return }
         sheet = .reason(today)
     }
 
     private func logTaper() {
         let limit = item.phase?.dailyLimit ?? 0
-        write { try DailyLoop.vote(h, quantity: qty, today: today, ctx: ctx) }
+        var ready = false
+        guard write({ ready = try DailyLoop.vote(h, quantity: qty, date: isActualToday ? nil : today, today: editAnchorToday, ctx: ctx).ready }) else { return }
         if qty <= limit {
             voteTick += 1
             confetti += 1
+            if ready { toasts.show("This habit might be on autopilot — take the Automaticity Check.", icon: "sparkles") }
             if (reps + 1) % 7 == 0 { sheet = .goldilocks }
         } else {
             sheet = .reason(today)
@@ -647,19 +751,19 @@ struct HabitCardView: View {
     }
 
     private func clear(_ date: String) {
-        write { try DailyLoop.clear(h, date: date, today: today, ctx: ctx) }
+        write { try DailyLoop.clear(h, date: date, today: editAnchorToday, ctx: ctx) }
     }
 
     private func saveReason(_ date: String, _ reasons: [String], _ note: String) {
-        write { try DailyLoop.recordReason(h, date: date, reasons: reasons, note: note.nonEmpty, today: today, ctx: ctx) }
+        guard write({ try DailyLoop.recordReason(h, date: date, reasons: reasons, note: note.nonEmpty, today: editAnchorToday, ctx: ctx) }) else { return }
         sheet = nil
         if date == item.previousMissDate { dismissBanner() }
         toasts.show("Noted. That’s useful data, not a verdict.", icon: "note.text")
     }
 
     private func pause() {
-        write { try DailyLoop.setPaused(h, true, ctx: ctx) }
-        toasts.show("Paused. Resume it from the Launchpad whenever you’re ready.", icon: "pause.circle")
+        guard write({ try DailyLoop.setPaused(h, true, ctx: ctx) }) else { return }
+        toasts.show("Paused. Resume it from Today whenever you’re ready.", icon: "pause.circle")
     }
 }
 

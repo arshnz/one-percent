@@ -50,6 +50,8 @@ struct HabitRowView: View {
     @State private var ignoreTapUntil = Date.distantPast
     /// The ticks that speed up under the thumb while holding.
     @State private var buildUp: Task<Void, Never>?
+    /// Short delay so quick taps and scrolls don't flash the fill bar or fire haptics.
+    @State private var holdDelay: Task<Void, Never>?
     /// The beat between the fill completing and the card moving to Done:
     /// the fill flashes and the ring pops into a check.
     @State private var landed = false
@@ -71,6 +73,8 @@ struct HabitRowView: View {
     private var reps: Int { item.completedReps }
     private var goal: Int { item.phase?.targetCount ?? 0 }
     private var checkDue: Bool { item.automaticity.eligible && item.automaticity.due }
+    /// The final phase graduated and the user tapped "Later" on NextPhaseSheet.
+    private var needsNextPhase: Bool { item.phase?.status == "graduated" }
     private var accent: Color { Theme.accent(for: h) }
     private var wp: WeekProgress? { item.weekProgress }
 
@@ -101,7 +105,7 @@ struct HabitRowView: View {
                             .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 5) {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 if h.isAnchor {
                                     Image(systemName: "pin.fill")
                                         .font(.ui(9.5, weight: .semibold))
@@ -116,12 +120,6 @@ struct HabitRowView: View {
                                 headline
                                     .lineLimit(3)
                                     .multilineTextAlignment(.leading)
-                                if h.healthMetric != nil {
-                                    Image(systemName: "heart.fill")
-                                        .font(.ui(10))
-                                        .foregroundStyle(Theme.faint)
-                                        .accessibilityHidden(true)
-                                }
                             }
 
                             if let who = identityLine {
@@ -140,31 +138,14 @@ struct HabitRowView: View {
                                     .multilineTextAlignment(.leading)
                             }
 
-                            if !done, let when = whenInfo {
-                                HStack(spacing: 4) {
-                                    Image(systemName: when.icon)
-                                        .font(.ui(10))
-                                        .accessibilityHidden(true)
-                                    Text(when.text)
-                                        .font(.ui(11.5, weight: .medium))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(Theme.faint)
-                                .padding(.top, 1)
+                            if danger {
+                                pill("Never miss twice", fg: Theme.red, bg: Theme.redSoft)
+                                    .padding(.top, 2)
                             }
 
-                            if danger || (wp != nil && !done && (wp?.remaining ?? 0) > 0) {
-                                HStack(spacing: 6) {
-                                    if danger {
-                                        pill("Never miss twice", fg: Theme.red, bg: Theme.redSoft)
-                                    }
-                                    if let wp, !done, wp.remaining > 0 {
-                                        Text(wp.obligatedToday ? "\(wp.hits)/\(wp.quota) · due\(isActualToday ? " today" : "")" : "\(wp.hits)/\(wp.quota) this week")
-                                            .font(.ui(10.5, weight: .medium))
-                                            .foregroundStyle(wp.obligatedToday ? Theme.red : Theme.faint)
-                                    }
-                                }
-                                .padding(.top, 2)
+                            if !done && hasMetaRow {
+                                metaRow
+                                    .padding(.top, 1)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,6 +175,21 @@ struct HabitRowView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "sparkles").font(.ui(10)).accessibilityHidden(true)
                             Text("Automaticity Check ready")
+                        }
+                        .font(.ui(11, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(Theme.accentSoft, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 14)
+                } else if needsNextPhase && !readOnly {
+                    Button { sheet = .nextPhase } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "stairs").font(.ui(10)).accessibilityHidden(true)
+                            Text("Choose next step")
                         }
                         .font(.ui(11, weight: .semibold))
                         .foregroundStyle(Theme.accent)
@@ -250,15 +246,29 @@ struct HabitRowView: View {
                 pressStart = nil
             }
             guard holdable, !landed else { return }
-            holding = pressing
             if pressing {
-                withAnimation(.linear(duration: Self.holdSeconds)) { holdProgress = 1 }
-                buildUp = HoldHaptics.buildUp(over: Self.holdSeconds)
+                holdDelay?.cancel()
+                holdDelay = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(0.15))
+                    guard !Task.isCancelled, !landed else { return }
+                    holding = true
+                    withAnimation(.linear(duration: max(0.2, Self.holdSeconds - 0.15))) { holdProgress = 1 }
+                    buildUp = HoldHaptics.buildUp(over: max(0.2, Self.holdSeconds - 0.15))
+                }
             } else {
+                holdDelay?.cancel()
+                holdDelay = nil
+                holding = false
                 buildUp?.cancel()
                 buildUp = nil
                 withAnimation(.easeOut(duration: 0.2)) { holdProgress = 0 }
             }
+        }
+        .onDisappear {
+            holdDelay?.cancel()
+            holdDelay = nil
+            buildUp?.cancel()
+            buildUp = nil
         }
         .modifier(QuickMenu(enabled: !holdable && !readOnly) { contextMenuItems })
         .sensoryFeedback(.success, trigger: voteTick)
@@ -305,10 +315,8 @@ struct HabitRowView: View {
         guard action != nil else { return style(Text(TodayState.shortName(h.title))) }
         if sentenceHeadline {
             let line = TodayState.voteLine(action: action, target: target)
-            var t = Text(line.main).font(.serif(16.5)).fontWeight(.semibold).foregroundStyle(Theme.ink)
-            if let amount = TodayState.amountPhrase(line.detail) {
-                t = t + Text(amount).font(.serif(16.5)).foregroundStyle(Theme.ink)
-            }
+            let what = line.main + (TodayState.amountPhrase(line.detail) ?? "")
+            var t = Text(what).font(.serif(16.5)).fontWeight(.semibold).foregroundStyle(Theme.ink)
             if let cue = cuePhrase {
                 t = t + Text(", \(cue)").font(.serif(16.5)).foregroundStyle(Theme.ink2)
             }
@@ -334,23 +342,74 @@ struct HabitRowView: View {
             parts.append(action ?? TodayState.shortName(h.title))
         }
         parts.append(subtitle)
-        if !done, let when = whenInfo { parts.append(when.text) }
+        if !done, let when = whenInfo {
+            parts.append(sentenceHeadline ? "Reminder \(when.text)" : when.text)
+        }
+        if !done && h.healthMetric != nil { parts.append("Linked to Apple Health") }
         if danger { parts.append("Never miss twice") }
         if let wp, !done, wp.remaining > 0 {
-            parts.append(wp.obligatedToday ? "\(wp.hits) of \(wp.quota) this week, due\(isActualToday ? " today" : "")" : "\(wp.hits) of \(wp.quota) this week")
+            let weeklyTarget = h.timesPerWeek ?? wp.quota
+            parts.append(wp.obligatedToday ? "\(wp.hits) of \(weeklyTarget) this week, due\(isActualToday ? " today" : "")" : "\(wp.hits) of \(weeklyTarget) this week")
         }
         return parts.joined(separator: ", ")
+    }
+
+    private var hasWeeklyMeta: Bool {
+        if let wp, wp.remaining > 0 { return true }
+        return false
+    }
+
+    private var hasMetaRow: Bool {
+        hasWeeklyMeta || whenInfo != nil || h.healthMetric != nil
+    }
+
+    /// Single consistent metadata row under open cards: weekly progress,
+    /// reminder/cue time, and Apple Health link on one baseline.
+    private var metaRow: some View {
+        let showQuota = hasWeeklyMeta
+        let when = whenInfo
+        let showHealth = h.healthMetric != nil
+        return HStack(spacing: 6) {
+            if let wp, showQuota {
+                let weeklyTarget = h.timesPerWeek ?? wp.quota
+                Text(wp.obligatedToday ? "\(wp.hits)/\(weeklyTarget) · due\(isActualToday ? " today" : "")" : "\(wp.hits)/\(weeklyTarget) this week")
+                    .foregroundStyle(wp.obligatedToday ? Theme.red : Theme.faint)
+                    .lineLimit(1)
+            }
+            if let when {
+                if showQuota { Text("·").foregroundStyle(Theme.faint).accessibilityHidden(true) }
+                HStack(spacing: 4) {
+                    Image(systemName: when.icon)
+                        .font(.ui(10))
+                        .accessibilityHidden(true)
+                    Text(when.text)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Theme.faint)
+            }
+            if showHealth {
+                if showQuota || when != nil { Text("·").foregroundStyle(Theme.faint).accessibilityHidden(true) }
+                HStack(spacing: 3) {
+                    Image(systemName: "heart.fill")
+                        .font(.ui(9.5))
+                        .accessibilityHidden(true)
+                    Text("Health")
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Theme.faint)
+            }
+        }
+        .font(.ui(11.5, weight: .medium))
     }
 
     /// When during the day this habit happens (cue time/routine/place, with
     /// reminder time appended or used as fallback).
     private var whenInfo: (icon: String, text: String)? {
         let reminder = h.reminderEnabled ? h.reminderTime?.trimmed.nonEmpty.map(Self.formatClock) : nil
-        // The sentence headline already says when; only a separate reminder adds anything.
+        // The sentence headline already says when; show the reminder consistently whenever enabled.
         if sentenceHeadline {
-            guard let raw = h.reminderEnabled ? h.reminderTime?.trimmed.nonEmpty : nil else { return nil }
-            if h.cueType == "time", raw == h.cueTime?.trimmed { return nil }
-            return ("bell", "Reminder \(Self.formatClock(raw))")
+            guard let reminder else { return nil }
+            return ("bell", reminder)
         }
         switch h.cueType {
         case "time":
@@ -399,12 +458,12 @@ struct HabitRowView: View {
             return base
         }
         if relapsedToday {
-            let needsReason = JSONText.strings(item.todayLog?.missReasons).isEmpty
-            let base = breaking ? "Relapse logged" : "Not today"
+            let needsReason = !(item.todayLog.map(MissReasons.isExplained) ?? false)
+            let base = breaking ? "Relapse logged" : (isActualToday ? "Not today" : "Not this day")
             return needsReason ? "\(base) · tap to note why" : base
         }
         if taper {
-            return "Limit today: \(item.phase?.dailyLimit ?? 0)"
+            return isActualToday ? "Limit today: \(item.phase?.dailyLimit ?? 0)" : "Limit: \(item.phase?.dailyLimit ?? 0)"
         }
         if yesNo {
             return h.checkQuestion?.trimmed.nonEmpty ?? target
@@ -540,12 +599,12 @@ struct HabitRowView: View {
                 }
             } else {
                 Button { sheet = .taper } label: {
-                    Label("Log Today’s Count", systemImage: "number.circle")
+                    Label(isActualToday ? "Log Today’s Count" : "Log Count", systemImage: "number.circle")
                 }
             }
         } else {
             Button { clear(today) } label: {
-                Label("Undo Today", systemImage: "arrow.uturn.backward")
+                Label(isActualToday ? "Undo Today" : "Undo", systemImage: "arrow.uturn.backward")
             }
         }
         Divider()
@@ -569,9 +628,12 @@ struct HabitRowView: View {
         case .goldilocks(let wasFailSafe):
             GoldilocksSheet(onRate: { rate($0, failSafe: wasFailSafe) }, onClose: { sheet = nil })
         case .reason(let date):
+            let existing = DailyLoop.log(on: h, date: date)
             MissReasonSheet(
-                title: date == today ? "What got in the way?" : "What got in the way \(DateText.weekday(date))?",
+                title: date == today && isActualToday ? "What got in the way?" : "What got in the way \(DateText.weekday(date))?",
                 chips: MissReasons.chips(setbackPlans: h.setbackPlans),
+                initialReasons: JSONText.strings(existing?.missReasons),
+                initialNote: existing?.missNote ?? "",
                 onSave: { reasons, note in saveReason(date, reasons, note) },
                 onClose: { sheet = nil }
             )
@@ -579,6 +641,7 @@ struct HabitRowView: View {
             TaperCountSheet(
                 title: TodayState.shortName(h.title),
                 dailyLimit: item.phase?.dailyLimit ?? 0,
+                isActualToday: isActualToday,
                 onLog: { qty in logTaper(qty) },
                 onClose: { sheet = nil }
             )
@@ -606,15 +669,18 @@ struct HabitRowView: View {
         case .nextPhase:
             NextPhaseSheet(
                 habitTitle: h.title, action: h.action, nextPhaseNumber: (item.phase?.phaseNumber ?? 1) + 1,
-                onSave: { target, done, count in
-                    write { try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, ctx: ctx) }
-                    toasts.show("Next phase set — onward.")
-                    sheet = nil
+                taper: taper, initialDailyLimit: max(0, (item.phase?.dailyLimit ?? 1) - 1),
+                onSave: { target, done, count, limit in
+                    if write({ try DailyLoop.addPhase(h, targetText: target, definitionOfDone: done, targetCount: count, dailyLimit: limit, ctx: ctx) }) {
+                        toasts.show("Next phase set — onward.")
+                        sheet = nil
+                    }
                 },
                 onInduct: {
-                    write { try DailyLoop.induct(h, ctx: ctx) }
-                    toasts.show("Into the Hall of Fame. A slot’s free for your next habit.", icon: "trophy.fill")
-                    sheet = nil
+                    if write({ try DailyLoop.induct(h, ctx: ctx) }) {
+                        toasts.show("Into the Hall of Fame. A slot’s free for your next habit.", icon: "trophy.fill")
+                        sheet = nil
+                    }
                 },
                 onClose: { sheet = nil }
             )
@@ -623,12 +689,15 @@ struct HabitRowView: View {
 
     // MARK: Actions
 
-    private func write(_ body: () throws -> Void) {
+    @discardableResult
+    private func write(_ body: () throws -> Void) -> Bool {
         do {
             try body()
             onChanged()
+            return true
         } catch {
             toasts.error(error.localizedDescription)
+            return false
         }
     }
 
@@ -653,7 +722,7 @@ struct HabitRowView: View {
     private func complete(failSafe: Bool, haptic: Bool = true) {
         guard !done else { return }
         var ready = false
-        write { ready = try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", today: today, ctx: ctx).ready }
+        guard write({ ready = try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", today: today, ctx: ctx).ready }) else { return }
         if haptic { voteTick += 1 }
         onVoteConfetti()
         if ready {
@@ -668,12 +737,12 @@ struct HabitRowView: View {
     }
 
     private func rate(_ g: String, failSafe: Bool) {
-        write { try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", goldilocks: g, today: today, ctx: ctx) }
+        write { try DailyLoop.vote(h, status: failSafe ? "failsafe" : "target", quantity: item.todayLog?.quantity, goldilocks: g, today: today, ctx: ctx) }
         sheet = nil
     }
 
     private func logMiss() {
-        write { try DailyLoop.vote(h, status: "miss", today: today, ctx: ctx) }
+        guard write({ try DailyLoop.vote(h, status: "miss", today: today, ctx: ctx) }) else { return }
         if breaking {
             toasts.show("Relapse logged. Never miss twice — tomorrow’s the comeback.", icon: "sunrise")
         }
@@ -682,12 +751,17 @@ struct HabitRowView: View {
 
     private func logTaper(_ qty: Int) {
         let limit = item.phase?.dailyLimit ?? 0
-        write { try DailyLoop.vote(h, quantity: qty, today: today, ctx: ctx) }
+        var ready = false
+        guard write({ ready = try DailyLoop.vote(h, quantity: qty, today: today, ctx: ctx).ready }) else { return }
         sheet = nil
         if qty <= limit {
             voteTick += 1
             onVoteConfetti()
-            toasts.show("Under the line — vote cast.", icon: "checkmark.circle.fill")
+            if ready {
+                toasts.show("This habit might be on autopilot — take the Automaticity Check.", icon: "sparkles")
+            } else {
+                toasts.show("Under the line — vote cast.", icon: "checkmark.circle.fill")
+            }
             if (reps + 1) % 7 == 0 { sheet = .goldilocks(false) }
         } else {
             sheet = .reason(today)
@@ -695,12 +769,12 @@ struct HabitRowView: View {
     }
 
     private func clear(_ date: String) {
-        write { try DailyLoop.clear(h, date: date, today: today, ctx: ctx) }
+        guard write({ try DailyLoop.clear(h, date: date, today: today, ctx: ctx) }) else { return }
         toasts.show("Vote undone.")
     }
 
     private func saveReason(_ date: String, _ reasons: [String], _ note: String) {
-        write { try DailyLoop.recordReason(h, date: date, reasons: reasons, note: note.nonEmpty, today: today, ctx: ctx) }
+        guard write({ try DailyLoop.recordReason(h, date: date, reasons: reasons, note: note.nonEmpty, today: today, ctx: ctx) }) else { return }
         sheet = nil
         toasts.show("Noted. That’s useful data, not a verdict.", icon: "note.text")
     }
@@ -717,7 +791,7 @@ struct HabitRowView: View {
     }
 
     private func pause() {
-        write { try DailyLoop.setPaused(h, true, ctx: ctx) }
+        guard write({ try DailyLoop.setPaused(h, true, ctx: ctx) }) else { return }
         toasts.show("Paused. Resume it from Today whenever you’re ready.", icon: "pause.circle")
     }
 }
@@ -730,6 +804,8 @@ struct HabitRowView: View {
 struct HabitDetailSheet: View {
     let habitUid: String
     let tz: String
+    var dayOffset = 0
+    var readOnly = false
     let onEdit: (Habit) -> Void
     let onChanged: () -> Void
 
@@ -741,7 +817,10 @@ struct HabitDetailSheet: View {
 
     var body: some View {
         let _ = (logs.count, phases.map(\.status))
-        let payload = TodayState.build(habits, now: now, tz: tz)
+        let actualToday = LocalDate.of(now, tz: tz)
+        let viewDate = LocalDate.shift(actualToday, by: dayOffset)
+        let viewNow = dayOffset == 0 ? now : LaunchpadView.noonDate(for: viewDate, tz: tz)
+        let payload = TodayState.build(habits, now: viewNow, tz: tz)
         let item = payload.habits.first { $0.habit.uid == habitUid }
 
         NavigationStack {
@@ -752,9 +831,12 @@ struct HabitDetailSheet: View {
                             item: item,
                             today: payload.date,
                             weekday: payload.weekday,
+                            readOnly: readOnly,
+                            isActualToday: dayOffset == 0,
+                            actualToday: actualToday,
                             onEdit: { h in
-                                dismiss()
                                 onEdit(h)
+                                dismiss()
                             },
                             onChanged: {
                                 now = Date()

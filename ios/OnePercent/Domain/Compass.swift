@@ -348,10 +348,11 @@ enum Compass {
             if try addValue(v, ctx: ctx, now: now) != nil { out.values += 1 }
         }
 
-        let rated = Set(try ctx.fetch(FetchDescriptor<DomainRating>()).map(\.domainUid))
+        let today = LocalDate.of(now, tz: tz)
+        let ratedToday = Set(try ctx.fetch(FetchDescriptor<DomainRating>()).filter { $0.date == today }.map(\.domainUid))
         for r in pull.ratings {
             guard let d = area(r.domain) else { out.skipped += 1; continue }
-            guard !rated.contains(d.uid), (1...5).contains(r.score) else { continue }
+            guard !ratedToday.contains(d.uid), (1...5).contains(r.score) else { continue }
             try rate(d.uid, score: r.score, note: r.note, profile: nil, now: now, tz: tz, ctx: ctx)
             out.ratings += 1
         }
@@ -383,12 +384,17 @@ enum Compass {
         return bits.isEmpty ? nil : "How they rate life right now: \(bits.joined(separator: ", "))."
     }
 
-    /// The values and Now lines, for the coach and check-in packs.
+    /// The life purpose, values and Now lines, for the coach and check-in packs.
     static func aiLines(_ ctx: ModelContext) -> [String] {
+        let profile = (try? ctx.fetch(FetchDescriptor<Profile>()))?.first
         let values = (try? ctx.fetch(FetchDescriptor<LifeValue>())) ?? []
         let domains = (try? ctx.fetch(FetchDescriptor<LifeDomain>())) ?? []
         let ratings = (try? ctx.fetch(FetchDescriptor<DomainRating>())) ?? []
-        return [valuesLine(values), ratingsLine(domains: domains, ratings: ratings)].compactMap { $0 }
+        return [
+            profile?.lifePurpose?.trimmed.nonEmpty.map { "Their life purpose: \($0)" },
+            valuesLine(values),
+            ratingsLine(domains: domains, ratings: ratings),
+        ].compactMap { $0 }
     }
 
     // MARK: Snapshots

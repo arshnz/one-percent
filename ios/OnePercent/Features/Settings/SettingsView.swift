@@ -242,9 +242,13 @@ struct SettingsView: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url)
-            _ = try WebExport.decode(data)
+            let decoded = try WebExport.decode(data)
+            guard decoded.format == "one-percent-ios-export" else { throw Importer.ImportError.wrongFormat }
             try Importer.eraseAll(ctx)
             let s = try Importer.run(data, into: ctx)
+            BodyView.clearCache()
+            // Don't let .onDisappear overwrite the restored profile with old @State values.
+            savedOnDismiss = true
             toasts.show("Restored \(s.habits) habits and \(s.logs) votes.")
             dismiss()
         } catch {
@@ -256,6 +260,14 @@ struct SettingsView: View {
         do {
             try Importer.eraseAll(ctx)
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+            #if os(iOS)
+            HealthSync.lastSync = nil
+            #endif
+            CheckInSnooze.clear()
+            ActionBackfill.clear()
+            BodyView.clearCache()
+            WidgetBridge.clear()
+            savedOnDismiss = true
             dismiss()
         } catch { toasts.error("Could not erase.") }
     }

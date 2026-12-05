@@ -377,7 +377,9 @@ enum Prompts {
     }
 
     /// Who the user is and what they're working on — makes coaching specific.
-    static func userContext(habits all: [Habit], goals: [Goal], checkIns: [CheckIn], personalContext: String?, now: Date, tz: String, compass: [String] = []) -> String {
+    /// `includeDetails` enriches the live Coach prompt with break-habit fields,
+    /// paused flags and action verbs while keeping the default shape bit-exact for golden tests.
+    static func userContext(habits all: [Habit], goals: [Goal], checkIns: [CheckIn], personalContext: String?, now: Date, tz: String, compass: [String] = [], includeDetails: Bool = false) -> String {
         let habits = all.filter { $0.archivedAt == nil }.sorted { $0.createdAt < $1.createdAt }
         let active = goals.filter { $0.status == "active" }.sorted { $0.createdAt < $1.createdAt }
         let reflections = checkIns.filter { $0.aiSummary != nil }.sorted { $0.weekOf > $1.weekOf }.prefix(2).compactMap(\.aiSummary).filter { !$0.isEmpty }
@@ -388,10 +390,17 @@ enum Prompts {
         if !active.isEmpty { parts.append("Their bigger goals: \(active.map(\.title).joined(separator: "; ")).") }
         parts += compass
         if !habits.isEmpty {
-            parts.append("Habits they are currently building:")
+            parts.append(includeDetails ? "Current habits:" : "Habits they are currently building:")
             for (i, h) in habits.enumerated() {
                 let phase = h.sortedPhases.first { $0.status == "ready" } ?? h.sortedPhases.first { $0.status == "active" }
                 var bits = ["\(i + 1). \"\(h.title)\""]
+                if includeDetails {
+                    if h.kind == "break" { bits.append("[breaking\(h.breakMode == "taper" ? ", tapering" : "")]") }
+                    if h.pausedAt != nil { bits.append("(paused)") }
+                    if let a = h.action?.trimmed.nonEmpty { bits.append("— action: \(a)") }
+                    if h.kind == "break", let trig = h.avoidTrigger?.trimmed.nonEmpty { bits.append("— trigger: \(trig)") }
+                    if h.kind == "break", let rep = h.replacementAction?.trimmed.nonEmpty { bits.append("— instead: \(rep)") }
+                }
                 if let g = h.goal?.title { bits.append("— toward: \(g)") }
                 if let w = h.whyText?.trimmed.nonEmpty { bits.append("— their why: \(w)") }
                 if let phase { bits.append("— current step: \(phase.targetText)") }

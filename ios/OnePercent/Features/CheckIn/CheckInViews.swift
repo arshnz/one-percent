@@ -54,7 +54,7 @@ struct CheckInCardView: View {
         .background(green.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(green.opacity(0.25)))
         .sheet(isPresented: $open) {
-            CheckInSheet(pack: pack, onSaved: { open = false; onChanged() }).macSheet(width: 600, height: 760)
+            CheckInSheet(pack: pack, onSaved: { open = false; onChanged() }).toasts().macSheet(width: 600, height: 760)
         }
     }
 }
@@ -69,7 +69,14 @@ struct CheckInSheet: View {
     @Query private var checkIns: [CheckIn]
     @Query private var profiles: [Profile]
 
+    private struct ObstacleRow: Identifiable {
+        let id = UUID()
+        var obstacle: String
+        var plan: String
+    }
+
     @State private var draft = CheckInPack.Draft()
+    @State private var obstacleRows: [ObstacleRow] = []
     @State private var messages: [ChatMessage] = []
     @State private var saving = false
     @State private var pulling = false
@@ -188,15 +195,15 @@ struct CheckInSheet: View {
                     Section("What’s not working") { TextField("", text: $draft.notWorking, axis: .vertical).lineLimit(2...) }
 
                     Section {
-                        ForEach($draft.obstacles.indices, id: \.self) { i in
+                        ForEach($obstacleRows) { $row in
                             VStack(alignment: .leading, spacing: 6) {
-                                TextField("If… the week gets busy", text: $draft.obstacles[i].obstacle)
-                                TextField("…then I’ll do the 2-minute version", text: $draft.obstacles[i].plan)
+                                TextField("If… the week gets busy", text: $row.obstacle)
+                                TextField("…then I’ll do the 2-minute version", text: $row.plan)
                             }
                         }
-                        .onDelete { draft.obstacles.remove(atOffsets: $0) }
-                        if draft.obstacles.count < 5 {
-                            Button("Add an if-then plan", systemImage: "plus") { draft.obstacles.append(SetbackPlan(obstacle: "", plan: "")) }
+                        .onDelete { obstacleRows.remove(atOffsets: $0) }
+                        if obstacleRows.count < 5 {
+                            Button("Add an if-then plan", systemImage: "plus") { obstacleRows.append(ObstacleRow(obstacle: "", plan: "")) }
                         }
                     } header: {
                         Text("Plans for next week’s obstacles")
@@ -213,7 +220,7 @@ struct CheckInSheet: View {
                     Button(saving ? "Saving…" : pack.existing.map { $0.status != "skipped" } == true ? "Update this week’s check-in" : "Save this week’s check-in") { save() }
                         .frame(maxWidth: .infinity)
                         .fontWeight(.semibold)
-                        .disabled(saving)
+                        .disabled(saving || !hasContent)
                 }
             }
             .navigationTitle("Week of \(DateText.monthDay(pack.weekOf))")
@@ -223,6 +230,7 @@ struct CheckInSheet: View {
         .onAppear {
             if let e = pack.existing {
                 draft = CheckInPack.Draft(e)
+                obstacleRows = draft.obstacles.map { ObstacleRow(obstacle: $0.obstacle, plan: $0.plan) }
                 if filledNoteCount > 0 { showManual = true }
             }
             guard messages.isEmpty else { return }
@@ -239,9 +247,23 @@ struct CheckInSheet: View {
         if !draft.tinyVictory.trimmed.isEmpty { n += 1 }
         if !draft.workingWell.trimmed.isEmpty { n += 1 }
         if !draft.notWorking.trimmed.isEmpty { n += 1 }
-        if !draft.obstacles.filter({ !$0.obstacle.trimmed.isEmpty && !$0.plan.trimmed.isEmpty }).isEmpty { n += 1 }
+        if !obstacleRows.filter({ !$0.obstacle.trimmed.isEmpty && !$0.plan.trimmed.isEmpty }).isEmpty { n += 1 }
         if !draft.freeform.trimmed.isEmpty { n += 1 }
         return n
+    }
+
+    private var hasPendingReasons: Bool {
+        pack.unexplainedMisses.contains { m in
+            !savedMisses.contains(m.id) && (row(m.id).reasons.count > 0 || !row(m.id).note.trimmed.isEmpty)
+        }
+    }
+
+    private var hasContent: Bool {
+        draft.rating != nil
+            || filledNoteCount > 0
+            || messages.contains(where: { $0.role == "user" })
+            || hasPendingReasons
+            || !savedMisses.isEmpty
     }
 
     private func pullFromChat() {
@@ -259,12 +281,12 @@ struct CheckInSheet: View {
                 if draft.tinyVictory.trimmed.isEmpty, let v = out.tinyVictory.trimmed.nonEmpty { draft.tinyVictory = v }
                 if draft.workingWell.trimmed.isEmpty, let v = out.workingWell.trimmed.nonEmpty { draft.workingWell = v }
                 if draft.notWorking.trimmed.isEmpty, let v = out.notWorking.trimmed.nonEmpty { draft.notWorking = v }
-                if draft.obstacles.isEmpty {
-                    let plans = out.obstacles.compactMap { o -> SetbackPlan? in
+                if obstacleRows.isEmpty {
+                    let plans = out.obstacles.compactMap { o -> ObstacleRow? in
                         guard let ob = o.obstacle.trimmed.nonEmpty, let pl = o.plan.trimmed.nonEmpty else { return nil }
-                        return SetbackPlan(obstacle: ob, plan: pl)
+                        return ObstacleRow(obstacle: ob, plan: pl)
                     }
-                    if !plans.isEmpty { draft.obstacles = plans }
+                    if !plans.isEmpty { obstacleRows = plans }
                 }
                 withAnimation { showManual = true }
                 toasts.show("Pulled into your check-in — review before saving.", icon: "sparkles")
@@ -308,12 +330,27 @@ struct CheckInSheet: View {
         saving = true
         Task {
             var d = draft
+            d.obstacles = obstacleRows.map { SetbackPlan(obstacle: $0.obstacle, plan: $0.plan) }
+            // Persist any unsaved miss reasons so nothing the user picked gets dropped.
+            let pendingMisses = pack.unexplainedMisses.filter { m in
+                !savedMisses.contains(m.id) && (row(m.id).reasons.count > 0 || !row(m.id).note.trimmed.isEmpty)
+            }
+            if !pendingMisses.isEmpty {
+                let today = LocalDate.today(tz: tz)
+                for m in pendingMisses {
+                    let r = row(m.id)
+                    try? DailyLoop.recordReason(m.habit, date: m.date, reasons: r.reasons, note: r.note.trimmed.nonEmpty, today: today, ctx: ctx)
+                    savedMisses.insert(m.id)
+                    sweep[m.id] = nil
+                }
+            }
             // Distil the conversation to two sentences the coach will remember.
             if messages.contains(where: { $0.role == "user" }) {
-                d.aiSummary = try? await AIEngine.respond(
+                let summary = try? await AIEngine.respond(
                     system: Prompts.checkinSummarySystem,
                     prompt: AIEngine.clip(Prompts.transcript(messages, model: "COMPANION"), to: AIEngine.promptBudget)
-                ).trimmed.nonEmpty ?? d.aiSummary
+                )
+                if let text = summary?.trimmed.nonEmpty { d.aiSummary = text }
             }
             do {
                 try CheckInPack.save(weekOf: pack.weekOf, d, existing: checkIns, ctx: ctx)

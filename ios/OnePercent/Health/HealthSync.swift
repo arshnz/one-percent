@@ -136,11 +136,104 @@ enum HealthSync {
         return out
     }
 
-    struct Night {
+    struct Night: Equatable {
         var asleep = 0, deep = 0, rem = 0
         var startMin: Int?
         var endMin: Int?
         var awakenings = 0
+    }
+
+    enum SleepKind: Equatable { case deep, rem, otherAsleep, awake }
+
+    struct RawSleepSample: Equatable {
+        let start: Date
+        let end: Date
+        let kind: SleepKind
+    }
+
+    /// Merge overlapping `[start, end]` intervals and return total minutes.
+    static func mergedMinutes(_ intervals: [(Date, Date)]) -> Int {
+        let valid = intervals.filter { $0.1 > $0.0 }.sorted { $0.0 < $1.0 }
+        guard !valid.isEmpty else { return 0 }
+        var merged: [(Date, Date)] = [valid[0]]
+        for (s, e) in valid.dropFirst() {
+            if s <= merged[merged.count - 1].1 {
+                if e > merged[merged.count - 1].1 { merged[merged.count - 1].1 = e }
+            } else {
+                merged.append((s, e))
+            }
+        }
+        let secs = merged.reduce(0.0) { $0 + $1.1.timeIntervalSince($1.0) }
+        return Int((secs / 60).rounded())
+    }
+
+    /// Cluster sleep samples into contiguous nights (gap ≤ 3h), credit each
+    /// night to the morning it ended on, and union overlapping intervals so
+    /// multiple sources (Apple Watch + Garmin/iPhone) never double-count.
+    static func aggregateSleep(_ raw: [RawSleepSample], tz: String) -> [String: Night] {
+        let sorted = raw.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
+        guard !sorted.isEmpty else { return [:] }
+
+        let maxGap: TimeInterval = 3 * 3600
+        var clusters: [[RawSleepSample]] = []
+        var current: [RawSleepSample] = [sorted[0]]
+        var clusterEnd = sorted[0].end
+        for s in sorted.dropFirst() {
+            if s.start.timeIntervalSince(clusterEnd) <= maxGap {
+                current.append(s)
+                if s.end > clusterEnd { clusterEnd = s.end }
+            } else {
+                clusters.append(current)
+                current = [s]
+                clusterEnd = s.end
+            }
+        }
+        clusters.append(current)
+
+        var nights: [String: Night] = [:]
+        var nightAsleep: [String: [(Date, Date)]] = [:]
+        var nightDeep: [String: [(Date, Date)]] = [:]
+        var nightRem: [String: [(Date, Date)]] = [:]
+        var nightFirst: [String: Date] = [:]
+        var nightLast: [String: Date] = [:]
+        var nightAwake: [String: Int] = [:]
+
+        for cluster in clusters {
+            let asleepSamples = cluster.filter { $0.kind != .awake }
+            guard let wakeEnd = asleepSamples.map(\.end).max(),
+                  let sleepStart = asleepSamples.map(\.start).min() else { continue }
+            let night = LocalDate.of(wakeEnd, tz: tz)
+            for s in cluster {
+                switch s.kind {
+                case .deep:
+                    nightDeep[night, default: []].append((s.start, s.end))
+                    nightAsleep[night, default: []].append((s.start, s.end))
+                case .rem:
+                    nightRem[night, default: []].append((s.start, s.end))
+                    nightAsleep[night, default: []].append((s.start, s.end))
+                case .otherAsleep:
+                    nightAsleep[night, default: []].append((s.start, s.end))
+                case .awake:
+                    nightAwake[night, default: 0] += 1
+                }
+            }
+            if nightFirst[night].map({ sleepStart < $0 }) ?? true { nightFirst[night] = sleepStart }
+            if nightLast[night].map({ wakeEnd > $0 }) ?? true { nightLast[night] = wakeEnd }
+        }
+
+        for (night, asleepIntervals) in nightAsleep {
+            let asleep = mergedMinutes(asleepIntervals)
+            guard asleep > 0 else { continue }
+            nights[night] = Night(
+                asleep: asleep,
+                deep: mergedMinutes(nightDeep[night] ?? []),
+                rem: mergedMinutes(nightRem[night] ?? []),
+                startMin: nightFirst[night].map { LocalDate.minutesOfDay($0, tz: tz) },
+                endMin: nightLast[night].map { LocalDate.minutesOfDay($0, tz: tz) },
+                awakenings: nightAwake[night] ?? 0
+            )
+        }
+        return nights
     }
 
     /// Sleep is credited to the morning it ends on — the date Garmin used.
@@ -150,30 +243,18 @@ enum HealthSync {
             sortDescriptors: [SortDescriptor(\.startDate)]
         )
         let samples = try await descriptor.result(for: store)
-        var nights: [String: Night] = [:]
-        var firstStart: [String: Date] = [:]
-        for s in samples {
-            guard let v = HKCategoryValueSleepAnalysis(rawValue: s.value) else { continue }
-            let night = LocalDate.of(s.endDate, tz: tz)
-            var n = nights[night] ?? Night()
-            let mins = Int(s.endDate.timeIntervalSince(s.startDate) / 60)
-            switch v {
-            case .asleepDeep: n.deep += mins; n.asleep += mins
-            case .asleepREM: n.rem += mins; n.asleep += mins
-            case .asleepCore, .asleepUnspecified: n.asleep += mins
-            case .awake: n.awakenings += 1
-            default: break
+        let raw: [RawSleepSample] = samples.compactMap { s in
+            guard let v = HKCategoryValueSleepAnalysis(rawValue: s.value) else { return nil }
+            let kind: SleepKind? = switch v {
+            case .asleepDeep: .deep
+            case .asleepREM: .rem
+            case .asleepCore, .asleepUnspecified: .otherAsleep
+            case .awake: .awake
+            default: nil
             }
-            if v != .inBed && v != .awake {
-                if firstStart[night].map({ s.startDate < $0 }) ?? true {
-                    firstStart[night] = s.startDate
-                    n.startMin = LocalDate.minutesOfDay(s.startDate, tz: tz)
-                }
-                n.endMin = LocalDate.minutesOfDay(s.endDate, tz: tz)
-            }
-            nights[night] = n
+            return kind.map { RawSleepSample(start: s.startDate, end: s.endDate, kind: $0) }
         }
-        return nights.filter { $0.value.asleep > 0 }
+        return aggregateSleep(raw, tz: tz)
     }
 
     static func workoutsBetween(_ start: Date, _ end: Date) async throws -> [HKWorkout] {

@@ -35,6 +35,7 @@ struct BodyView: View {
     private static let ranges = [("7d", 7), ("30d", 30), ("6m", 182), ("1y", 365)]
     /// A year of permutation tests is worth computing once per day of data.
     private static var cache: (key: String, value: (days: Int, findings: [Finding]))?
+    static func clearCache() { cache = nil }
 
     var body: some View {
         let samples = BodySample.merged(rows)
@@ -76,13 +77,13 @@ struct BodyView: View {
             .refreshable { await sync() }
             .hidePhoneNavBar()
         }
-        .task(id: "\(rows.count)-\(LocalDate.today(tz: tz))") {
+        .task(id: "\(rows.count)-\(activities.count)-\(LocalDate.today(tz: tz))") {
             let key = "\(rows.count)-\(activities.count)-\(LocalDate.today(tz: tz))"
             if let hit = Self.cache, hit.key == key { findings = hit.value; return }
             let s = BodySample.merged(rows)
             let acts = activities.map { ActivitySample(type: $0.type, localDate: $0.localDate) }
             let tz = tz
-            let value = await Task.detached(priority: .utility) { BodyInsights.compute(days: s, activities: acts, now: Date(), tz: tz) }.value
+            let value = await Task.detached(priority: .utility) { BodyInsights.compute(days: s, activities: acts, now: Date(), tz: tz, legacyCopy: false) }.value
             Self.cache = (key, value)
             findings = value
         }
@@ -215,6 +216,7 @@ private struct SleepPanel: View {
                 }
             }
             .chartForegroundStyleScale(["Deep": Color(hex: 0x64606E), "REM": Theme.amber, "Light": Theme.rest])
+            .chartXScale(domain: slots.map(\.date))
             .chartXAxis(.hidden)
             .chartYAxis { AxisMarks(values: [0, 240, 480]) { v in AxisGridLine(); AxisValueLabel { if let m = v.as(Double.self) { Text("\(Int(m) / 60)h") } } } }
             .chartLegend(position: .bottom, spacing: 4)
@@ -260,6 +262,7 @@ private struct LinePanel: View {
                     }
                 }
             }
+            .chartXScale(domain: slots.map(\.date))
             .chartXAxis(.hidden)
             .chartYScale(domain: domain ?? ((vals.min() ?? 0) - 3)...((vals.max() ?? 1) + 3))
         }
@@ -280,6 +283,7 @@ private struct RangePanel: View {
                         .foregroundStyle(Theme.amber.opacity(0.8)).cornerRadius(2)
                 }
             }
+            .chartXScale(domain: slots.map(\.date))
             .chartXAxis(.hidden)
             .chartYScale(domain: 0...100)
         }
@@ -297,6 +301,7 @@ private struct StepsPanel: View {
             Chart(slots) { slot in
                 if let v = slot.day?.steps { BarMark(x: .value("Day", slot.date), y: .value("Steps", v)).foregroundStyle(Theme.accent.opacity(0.85)).cornerRadius(2) }
             }
+            .chartXScale(domain: slots.map(\.date))
             .chartXAxis(.hidden)
         }
     }
@@ -436,16 +441,25 @@ struct HabitEffectCard: View {
                 HStack {
                     Eyebrow("Does it show up in your body?")
                     Spacer()
-                    Menu {
-                        ForEach(BodyMetric.allCases.filter { m in !links.contains { $0.metric == m.rawValue } }) { m in
-                            Menu(m.label) {
-                                Button("The same day") { link(m, lag: 0) }
-                                Button("The day after") { link(m, lag: 1) }
+                    let hasGarmin = rows.contains { $0.bodyBatteryHigh != nil || $0.stressAvg != nil }
+                    let available = BodyMetric.allCases.filter { m in
+                        (!m.garminOnly || hasGarmin) && !links.contains { $0.metric == m.rawValue }
+                    }
+                    if !available.isEmpty {
+                        Menu {
+                            ForEach(available) { m in
+                                Menu(m.label) {
+                                    Button("The same day") { link(m, lag: 0) }
+                                    Button("The day after") { link(m, lag: 1) }
+                                }
                             }
+                        } label: {
+                            Image(systemName: "plus.circle").font(.ui(15))
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
-                    } label: { Image(systemName: "plus.circle").font(.ui(15)) }
-                    .foregroundStyle(Theme.faint)
-                    .accessibilityLabel("Track a body metric against this habit")
+                        .foregroundStyle(Theme.faint)
+                        .accessibilityLabel("Track a body metric against this habit")
+                    }
                 }
                 if links.isEmpty {
                     Text("Compare the days you did this against the days you didn’t.").font(.ui(12)).foregroundStyle(Theme.faint)
@@ -464,13 +478,16 @@ struct HabitEffectCard: View {
                             }
                         }
                         Spacer(minLength: 0)
-                        Button { unlink(r.metric) } label: { Image(systemName: "xmark").font(.ui(10)) }
-                            .foregroundStyle(Theme.faint).accessibilityLabel("Stop tracking \(r.metric.label)")
+                        Button { unlink(r.metric) } label: {
+                            Image(systemName: "xmark").font(.ui(11))
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .foregroundStyle(Theme.faint).accessibilityLabel("Stop tracking \(r.metric.label)")
                     }
                 }
             }
             .padding(.top, 4)
-            .task(id: links.map { "\($0.metric)\($0.lagDays)" }.joined() + "\(rows.count)\(habit.logs?.count ?? 0)") { await compute() }
+            .task(id: links.map { "\($0.metric)\($0.lagDays)" }.joined() + "\(rows.count)-\((habit.logs ?? []).map { $0.date + $0.status }.joined())") { await compute() }
         }
     }
 

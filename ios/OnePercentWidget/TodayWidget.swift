@@ -154,7 +154,7 @@ struct TodayWidgetView: View {
             if r.optionalToday && !r.done {
                 Text("optional").font(.system(.caption2)).foregroundStyle(Palette.faint)
             }
-            if r.isTaper && !r.done {
+            if r.isTaper {
                 statusIcon(r).font(.system(size: 18)).frame(width: 28, height: 28)
                     .accessibilityLabel("Open app to log count for \(r.title)")
             } else {

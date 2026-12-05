@@ -110,7 +110,7 @@ struct MomentumView: View {
         }
         .background(Theme.bg)
         .onChange(of: scenePhase) { if scenePhase == .active { now = Date() } }
-        .task(id: inputs) { data = Momentum.compute(habits: habits, checkIns: checkIns, now: now, tz: tz) }
+        .task(id: inputs) { data = Momentum.compute(habits: habits, checkIns: checkIns, now: now, tz: tz, includeUnloggedToday: false) }
         .sheet(item: $deepDive) { sheet in deepDiveView(sheet).macSheet(width: 640, height: 700) }
         .sheet(item: $selectedHabitUid) { sel in
             if let t = data?.trajectory.first(where: { $0.habit.uid == sel.uid }) {
@@ -672,6 +672,14 @@ struct CheckInHistoryView: View {
                         }
                         if let s = c.aiSummary { Text(s).font(.ui(13)).foregroundStyle(Theme.ink2) }
                         if let w = c.tinyVictory { Text("Win: \(w)").font(.ui(12.5)).foregroundStyle(Theme.muted) }
+                        if let good = c.workingWell { Text("Working: \(good)").font(.ui(12.5)).foregroundStyle(Theme.muted) }
+                        if let bad = c.notWorking { Text("Not working: \(bad)").font(.ui(12.5)).foregroundStyle(Theme.muted) }
+                        let plans = JSONText.decode([SetbackPlan].self, c.obstacles, default: []).filter { !$0.obstacle.isEmpty && !$0.plan.isEmpty }
+                        if !plans.isEmpty {
+                            Text("Plans: " + plans.map { "if \($0.obstacle), then \($0.plan)" }.joined(separator: "; "))
+                                .font(.ui(12.5)).foregroundStyle(Theme.muted)
+                        }
+                        if let note = c.freeform { Text(note).font(.ui(12.5)).foregroundStyle(Theme.faint) }
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)

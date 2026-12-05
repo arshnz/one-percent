@@ -109,6 +109,8 @@ struct GoldilocksSheet: View {
 struct MissReasonSheet: View {
     let title: String
     let chips: [String]
+    var initialReasons: [String] = []
+    var initialNote = ""
     let onSave: ([String], String) -> Void
     let onClose: () -> Void
 
@@ -116,22 +118,31 @@ struct MissReasonSheet: View {
     @State private var note = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SheetHeader(title: title, subtitle: "No judgment — naming it helps you plan around it.", onClose: onClose)
-            ChipFlow(items: chips, label: { $0 }, isOn: { selected.contains($0) }) { chip in
-                if let i = selected.firstIndex(of: chip) { selected.remove(at: i) }
-                else if selected.count < 5 { selected.append(chip) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                SheetHeader(title: title, subtitle: "No judgment — naming it helps you plan around it.", onClose: onClose)
+                ChipFlow(items: chips, label: { $0 }, isOn: { selected.contains($0) }) { chip in
+                    if let i = selected.firstIndex(of: chip) { selected.remove(at: i) }
+                    else if selected.count < 5 { selected.append(chip) }
+                }
+                TextField("Anything else? (optional)", text: $note)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: note) { if note.count > 500 { note = String(note.prefix(500)) } }
+                Button("Save") { onSave(selected, note.trimmed) }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(selected.isEmpty && note.trimmed.isEmpty)
+                    .opacity(selected.isEmpty && note.trimmed.isEmpty ? 0.4 : 1)
             }
-            TextField("Anything else? (optional)", text: $note)
-                .textFieldStyle(.roundedBorder)
-                .onChange(of: note) { if note.count > 500 { note = String(note.prefix(500)) } }
-            Button("Save") { onSave(selected, note.trimmed) }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(selected.isEmpty && note.trimmed.isEmpty)
-                .opacity(selected.isEmpty && note.trimmed.isEmpty ? 0.4 : 1)
+            .padding(20)
         }
-        .padding(20)
+        .scrollDismissesKeyboard(.interactively)
         .presentationDetents([.medium, .large])
+        .onAppear {
+            if selected.isEmpty && note.isEmpty {
+                selected = initialReasons
+                note = initialNote
+            }
+        }
     }
 }
 
@@ -211,6 +222,7 @@ struct EditDaySheet: View {
 struct TaperCountSheet: View {
     let title: String
     let dailyLimit: Int
+    var isActualToday = true
     let onLog: (Int) -> Void
     let onClose: () -> Void
 
@@ -220,7 +232,7 @@ struct TaperCountSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(
                 title: title,
-                subtitle: "Limit today: \(dailyLimit). Log honestly — under the line is a vote.",
+                subtitle: "\(isActualToday ? "Limit today" : "Limit that day"): \(dailyLimit). Log honestly — under the line is a vote.",
                 closeLabel: "Close",
                 onClose: onClose
             )
@@ -228,12 +240,12 @@ struct TaperCountSheet: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
             Button { onLog(qty) } label: {
-                Label("Log today’s count (\(qty))", systemImage: "checkmark")
+                Label(isActualToday ? "Log today’s count (\(qty))" : "Log count (\(qty))", systemImage: "checkmark")
             }
             .buttonStyle(PrimaryButtonStyle())
         }
         .padding(20)
-        .presentationDetents([.height(265)])
+        .presentationDetents([.height(280), .medium])
     }
 }
 
@@ -336,17 +348,20 @@ struct NextPhaseSheet: View {
     /// The habit's action, so the new amount reads into it: "I will meditate for 10 minutes".
     var action: String? = nil
     let nextPhaseNumber: Int
-    let onSave: (String, String?, Int) -> Void
+    var taper = false
+    var initialDailyLimit = 1
+    let onSave: (String, String?, Int, Int?) -> Void
     /// Retire it to the Hall of Fame instead of setting another step.
     var onInduct: (() -> Void)? = nil
     let onClose: () -> Void
 
     @State private var target = ""
     @State private var count = 14
+    @State private var dailyLimit = 1
 
     private var lead: String { action?.trimmed.nonEmpty.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? habitTitle }
     private var preview: String? {
-        guard let phrase = TodayState.amountPhrase(target), let a = action?.trimmed.nonEmpty else { return nil }
+        guard !taper, let phrase = TodayState.amountPhrase(target), let a = action?.trimmed.nonEmpty else { return nil }
         return "I will \(a.prefix(1).lowercased() + a.dropFirst())\(phrase)"
     }
 
@@ -370,9 +385,14 @@ struct NextPhaseSheet: View {
                     }
                 }
                 Section {
-                    TextField("e.g. 10 minutes", text: $target)
-                } header: { Text("How much now?") } footer: {
+                    TextField(taper ? "e.g. ≤1 a day" : "e.g. 10 minutes", text: $target)
+                } header: { Text(taper ? "Daily cap" : "How much now?") } footer: {
                     if let preview { Text(preview).font(.serif(14, italic: true)) }
+                }
+                if taper {
+                    Section("Daily limit") {
+                        Stepper("\(dailyLimit) per day", value: $dailyLimit, in: 0...1000)
+                    }
                 }
                 Section("Reps before the next check") {
                     Stepper("\(count) reps", value: $count, in: 1...365)
@@ -383,10 +403,11 @@ struct NextPhaseSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Later", action: onClose) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { onSave(target.trimmed, nil, count) }
+                    Button("Save") { onSave(target.trimmed, nil, count, taper ? dailyLimit : nil) }
                         .disabled(target.trimmed.isEmpty)
                 }
             }
+            .onAppear { dailyLimit = initialDailyLimit }
         }
     }
 }

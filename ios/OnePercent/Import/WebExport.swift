@@ -18,8 +18,18 @@ struct WebExport: Decodable {
         let name: String?
         let timezone: String
         let personalContext: String?
+        let lifePurpose: String?
         let assessment: String?
         let createdAt: Date
+        /// iOS-only preferences; absent in older web exports.
+        let remindersEnabled: Bool?
+        let habitRemindersEnabled: Bool?
+        let digestEnabled: Bool?
+        let digestTime: String?
+        let checkInNudgeEnabled: Bool?
+        let checkInTime: String?
+        let anchorLimit: Int?
+        let ratingNudgeEnabled: Bool?
     }
 
     struct Workstation: Decodable {
@@ -55,6 +65,7 @@ struct WebExport: Decodable {
         let checkStyle: String
         let checkQuestion: String?
         let title: String
+        let action: String?
         let whyText, whyImageUrl, anchorRoutine: String?
         let cueType: String
         let cueTime, cueLocation: String?
@@ -71,6 +82,7 @@ struct WebExport: Decodable {
         let healthWorkoutType: String?
         let healthDeclined: String?
         let isAnchor: Bool?
+        let masteredAt: Date?
         let setbackPlans: String
         let systemFocusConfirmed: Bool
         let sectionNotes: String

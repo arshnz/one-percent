@@ -97,11 +97,14 @@ enum Momentum {
     }
 
     /// Recency-weighted adherence to scheduled days (half-life 14 days), 0–100.
-    static func rhythm(scheduledOn: [String: Bool], hits: Set<String>, tz: String, now: Date) -> Int {
+    /// Pass `includeUnloggedToday: false` for live UI so an unlogged morning
+    /// doesn't immediately depress the user's score before they've had a chance to act.
+    static func rhythm(scheduledOn: [String: Bool], hits: Set<String>, tz: String, now: Date, includeUnloggedToday: Bool = true) -> Int {
         var wsum = 0.0, hit = 0.0
         for i in 0..<rhythmLookback {
             let ds = LocalDate.of(now.addingTimeInterval(-Double(i) * day), tz: tz)
             guard scheduledOn[ds] == true else { continue }
+            if i == 0 && !includeUnloggedToday && !hits.contains(ds) { continue }
             let w = pow(0.5, Double(i) / rhythmHalfLife)
             wsum += w
             if hits.contains(ds) { hit += w }
@@ -129,7 +132,7 @@ enum Momentum {
             .map { MomentumData.Obstacle(reason: $0.element, count: counts[$0.element]!) }
     }
 
-    static func compute(habits all: [Habit], checkIns: [CheckIn], now: Date, tz: String) -> MomentumData {
+    static func compute(habits all: [Habit], checkIns: [CheckIn], now: Date, tz: String, includeUnloggedToday: Bool = true) -> MomentumData {
         let habits = all.filter { $0.archivedAt == nil }.sorted { $0.createdAt < $1.createdAt }
         let logsOf = { (h: Habit) in (h.logs ?? []).sorted { $0.date != $1.date ? $0.date < $1.date : $0.createdAt < $1.createdAt } }
 
@@ -195,7 +198,7 @@ enum Momentum {
             let scheduledOn = Dictionary(resolved.map { ($0.date, $0.scheduled) }, uniquingKeysWith: { a, _ in a })
             expected += windowDates.filter { scheduledOn[$0] == true }.count
 
-            let r = rhythm(scheduledOn: scheduledOn, hits: hits, tz: tz, now: now)
+            let r = rhythm(scheduledOn: scheduledOn, hits: hits, tz: tz, now: now, includeUnloggedToday: includeUnloggedToday)
             let a = anchoring(success.map { hourFraction($0.createdAt, tz: tz) })
             let consistency = MomentumData.Consistency(
                 rhythm: r, anchoring: a, consistency: a.map { Int((0.6 * Double(r) + 0.4 * Double($0)).rounded()) } ?? r

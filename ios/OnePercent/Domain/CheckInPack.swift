@@ -28,6 +28,10 @@ struct CheckInPack {
 
     /// Monday of the week under review.
     let weekOf: String
+    /// Local "YYYY-MM-DD" of the day this pack was built for.
+    let today: String
+    /// True once at least one live habit existed before today (avoids Day-1 nagging).
+    let hasEstablishedHabit: Bool
     let existing: CheckIn?
     let summary: [HabitWeek]
     let unexplainedMisses: [UnexplainedMiss]
@@ -84,8 +88,12 @@ struct CheckInPack {
             return HabitWeek(title: h.title, goalTitle: h.goal?.title, scheduleType: "days", scheduled: scheduled, hits: hitCount, redDots: red)
         }
 
+        let hasEstablishedHabit = habits.contains { LocalDate.of($0.createdAt, tz: tz) < today }
+
         return CheckInPack(
             weekOf: weekOf,
+            today: today,
+            hasEstablishedHabit: hasEstablishedHabit,
             existing: existing,
             summary: summary,
             unexplainedMisses: misses,
@@ -94,9 +102,15 @@ struct CheckInPack {
         )
     }
 
-    /// Worth showing on the Launchpad: there's a week to reflect on, it hasn't
-    /// been saved or skipped, and it isn't snoozed.
-    var isDue: Bool { !summary.isEmpty && existing == nil && !CheckInSnooze.isSnoozed(weekOf: weekOf) }
+    /// Worth showing on Today: Sunday of a week with at least one established
+    /// habit, not yet saved or skipped, and not snoozed.
+    var isDue: Bool {
+        !summary.isEmpty
+            && hasEstablishedHabit
+            && LocalDate.weekday(today) == 0
+            && existing == nil
+            && !CheckInSnooze.isSnoozed(weekOf: weekOf, today: today)
+    }
 
     struct Draft {
         var rating: Int?
@@ -173,5 +187,9 @@ enum CheckInSnooze {
     static func isSnoozed(weekOf: String, today: String = LocalDate.today(tz: TimeZone.current.identifier)) -> Bool {
         guard let s = UserDefaults.standard.dictionary(forKey: key) as? [String: String] else { return false }
         return s["weekOf"] == weekOf && (s["until"] ?? "") > today
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
     }
 }

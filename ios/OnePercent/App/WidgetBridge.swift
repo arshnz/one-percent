@@ -15,10 +15,21 @@ enum WidgetBridge {
                 return nil
             }()
             let tier = TodayState.tier(item, weekday: p.weekday)
+            let phaseTarget = item.phase?.targetText.trimmed.nonEmpty ?? ""
+            let title: String
+            let action: String
+            if let verb = h.action?.trimmed.nonEmpty {
+                let line = TodayState.voteLine(action: verb, target: phaseTarget)
+                title = line.main
+                action = line.detail ?? line.main
+            } else {
+                title = TodayState.shortName(h.title)
+                action = phaseTarget.nonEmpty ?? title
+            }
             return WidgetSnapshot.Row(
                 uid: h.uid,
-                title: TodayState.shortName(h.title),
-                action: item.phase?.targetText.trimmed.nonEmpty ?? TodayState.shortName(h.title),
+                title: title,
+                action: action,
                 accent: WidgetSnapshot.accentHex(uid: h.uid, isBreak: h.kind == "break"),
                 isAnchor: h.isAnchor,
                 isBreak: h.kind == "break",
@@ -39,6 +50,13 @@ enum WidgetBridge {
         if snapshot(p, tz: tz).save() {
             WidgetCenter.shared.reloadAllTimelines()
         }
+        #endif
+    }
+
+    static func clear() {
+        #if os(iOS)
+        WidgetSnapshot.clear()
+        WidgetCenter.shared.reloadAllTimelines()
         #endif
     }
 
@@ -64,10 +82,8 @@ enum WidgetBridge {
                 }
             }
         }
-        if applied > 0 {
-            let payload = TodayState.build(habits, now: now, tz: tz)
-            publish(payload, tz: tz)
-        }
+        let payload = TodayState.build(habits, now: now, tz: tz)
+        publish(payload, tz: tz)
         return applied
         #else
         return 0

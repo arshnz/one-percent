@@ -17,6 +17,7 @@ struct ContributionGridView: View {
 
     var body: some View {
         let activeRange = externalRangeDays ?? rangeDays
+        let shown = activeRange >= cells.count ? cells : Array(cells.suffix(activeRange))
         VStack(alignment: .leading, spacing: 8) {
             if externalRangeDays == nil {
                 HStack {
@@ -36,15 +37,31 @@ struct ContributionGridView: View {
                     .accessibilityLabel("Show full lifetime activity")
                 }
             }
-            let shown = activeRange >= cells.count ? cells : Array(cells.suffix(activeRange))
             GridBody(cells: shown, selected: $selected, exposeCells: false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Self.summary(shown))
             if let c = selected { Text(Self.describe(c)).font(.ui(12)).foregroundStyle(Theme.ink2).transition(.opacity) }
         }
+        .onChange(of: activeRange) {
+            if let s = selected, !shown.contains(where: { $0.date == s.date }) { selected = nil }
+        }
         .sheet(isPresented: $expanded) {
             NavigationStack {
-                ScrollView { GridBody(cells: cells, selected: $selected, exposeCells: true).padding() }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        GridBody(cells: cells, selected: $selected, exposeCells: true)
+                        if let c = selected {
+                            Text(Self.describe(c))
+                                .font(.ui(13, weight: .medium))
+                                .foregroundStyle(Theme.ink2)
+                        } else {
+                            Text("Tap any day to see details.")
+                                .font(.ui(12))
+                                .foregroundStyle(Theme.faint)
+                        }
+                    }
+                    .padding()
+                }
                     .navigationTitle("Full lifetime activity")
                     .inlineTitle()
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { expanded = false } } }

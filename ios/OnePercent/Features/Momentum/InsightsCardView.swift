@@ -72,10 +72,20 @@ struct InsightsCardView: View {
     }
 
     /// Insights pasted back from another AI, one per line.
-    private func save(_ text: String) {
-        let lines = text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "-•*0123456789. ").union(.whitespaces)) }
+    /// Strips leading bullet / numbered-list markers without eating numbers in prose ("82% ...").
+    static func parseLines(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isNewline)
+            .map { line in
+                String(line)
+                    .trimmed
+                    .replacingOccurrences(of: #"^(?:[-•*]|\d+[.)])\s+"#, with: "", options: .regularExpression)
+                    .trimmed
+            }
             .filter { !$0.isEmpty }
+    }
+
+    private func save(_ text: String) {
+        let lines = Self.parseLines(text)
         guard let p = profile, !lines.isEmpty else { return }
         p.momentumInsights = JSONText.encode(Array(lines.prefix(5)))
         p.momentumInsightsAt = Date()

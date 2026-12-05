@@ -78,6 +78,78 @@ import Testing
         #expect(try DailyLoop.setAnchor(fresh, true, ctx: ctx) == .set)
     }
 
+    @Test func pausedHabitsFreeAnchorAndHabitSlots() throws {
+        let profile = Profile()
+        profile.anchorLimit = 1
+        ctx.insert(profile)
+        let first = habit("First", created: Date())
+        first.isAnchor = true
+        try DailyLoop.setPaused(first, true, ctx: ctx)
+
+        // Paused anchor no longer consumes the anchor slot.
+        let second = habit("Second", created: Date())
+        #expect(try DailyLoop.setAnchor(second, true, ctx: ctx) == .set)
+
+        // Fill all 6 active slots (second + 5 more).
+        for i in 0..<5 { _ = habit("Active \(i)", created: Date()) }
+        try ctx.save()
+
+        // Resuming the paused habit is blocked while 6 active habits exist.
+        #expect(throws: HabitDesign.DesignError.atCap) {
+            try DailyLoop.setPaused(first, false, ctx: ctx)
+        }
+    }
+
+    @Test func goldilocksRatingPreservesTaperQuantity() throws {
+        let h = habit("Phone scroll", created: Date())
+        h.kind = "break"
+        h.breakMode = "taper"
+        let p = Phase(phaseNumber: 1, targetText: "≤2 a day")
+        p.dailyLimit = 2
+        p.targetCount = 14
+        p.status = "active"
+        ctx.insert(p)
+        p.habit = h
+        try ctx.save()
+
+        let today = LocalDate.of(Date(), tz: tz)
+        _ = try DailyLoop.vote(h, quantity: 1, today: today, ctx: ctx)
+        _ = try DailyLoop.vote(h, status: "target", goldilocks: "just_right", today: today, ctx: ctx)
+        let log = DailyLoop.log(on: h, date: today)
+        #expect(log?.quantity == 1)
+        #expect(log?.goldilocks == "just_right")
+    }
+
+    @Test func remindersReadNaturallyForSentenceHabitsAndReadyPhases() throws {
+        let h = habit("someone who prioritises mental health", created: Date())
+        h.action = "Meditate"
+        h.failSafeAction = ""
+        h.cueType = "habit_stack"
+        h.anchorRoutine = "brush my teeth"
+        let p = Phase(phaseNumber: 1, targetText: "8 minutes")
+        p.status = "ready"
+        ctx.insert(p)
+        p.habit = h
+        try ctx.save()
+
+        #expect(Reminders.text(for: h).0 == "Time to meditate for 8 minutes")
+        #expect(Reminders.intentionLine(for: h) == "After I brush my teeth, I will meditate for 8 minutes")
+
+        let windDown = habit("someone who prioritises sleep", created: Date())
+        windDown.action = "Start my wind-down routine"
+        windDown.failSafeAction = ""
+        windDown.cueType = "time"
+        windDown.cueTime = "21:00"
+        let wp = Phase(phaseNumber: 1, targetText: "Start my wind-down routine")
+        wp.status = "active"
+        ctx.insert(wp)
+        wp.habit = windDown
+        try ctx.save()
+
+        #expect(Reminders.text(for: windDown).0 == "Time to start my wind-down routine")
+        #expect(Reminders.intentionLine(for: windDown) == "At 9 PM, I will start my wind-down routine")
+    }
+
     @Test func shortNameDropsIdentityPrefix() {
         #expect(TodayState.shortName("I am someone who meditates daily.") == "Meditates daily")
         #expect(TodayState.shortName("I'm a runner") == "Runner")
@@ -107,5 +179,187 @@ import Testing
 
         let (_, vTaper) = snap.toggling(uid: "h2", now: now)
         #expect(vTaper == nil)
+    }
+
+    @Test func widgetDaySortsOpenHabitsBeforeDoneHabits() {
+        let now = Date()
+        let tz = "Pacific/Auckland"
+        let today = WidgetSnapshot.iso(now, tz: TimeZone(identifier: tz)!)
+        let snap = WidgetSnapshot(
+            date: today,
+            timezone: tz,
+            rows: [
+                .init(uid: "a", title: "Done 1", action: "10m", accent: 0x6B8F71, isAnchor: true, isBreak: false, status: "target", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "b", title: "Open 1", action: "10m", accent: 0x5B7F95, isAnchor: false, isBreak: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "c", title: "Open 2", action: "10m", accent: 0xC2855A, isAnchor: false, isBreak: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+            ]
+        )
+        let day = snap.day(at: now)
+        #expect(day.rows.map(\.uid) == ["b", "c", "a"])
+    }
+
+    @Test func sleepAggregationHandlesMidnightCrossingAndOverlaps() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: tz)!
+        let d = { (day: Int, h: Int, m: Int) in
+            cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: m))!
+        }
+        // Watch sleep stages crossing midnight (23:00 Dec 5 -> 06:30 Dec 6 = 7h30m = 450m)
+        // PLUS overlapping third-party sample (23:00 Dec 5 -> 06:30 Dec 6) that must not double-count.
+        let samples: [HealthSync.RawSleepSample] = [
+            .init(start: d(5, 23, 0), end: d(5, 23, 45), kind: .otherAsleep),
+            .init(start: d(5, 23, 45), end: d(6, 1, 15), kind: .deep),
+            .init(start: d(6, 1, 15), end: d(6, 6, 30), kind: .rem),
+            .init(start: d(5, 23, 0), end: d(6, 6, 30), kind: .otherAsleep),
+        ]
+        let nights = HealthSync.aggregateSleep(samples, tz: tz)
+        #expect(nights.count == 1)
+        let dec6 = try #require(nights["2026-12-06"])
+        #expect(dec6.asleep == 450)
+        #expect(dec6.deep == 90)
+        #expect(dec6.rem == 315)
+        #expect(dec6.startMin == 23 * 60)
+        #expect(dec6.endMin == 6 * 60 + 30)
+    }
+
+    @Test func insightsParserKeepsNumbersAndPeriods() {
+        let raw = """
+        1. 82% of morning habits stuck.
+        - Your weekly rating averaged 7.5.
+        • 3 of 4 anchor days hit
+        """
+        #expect(InsightsCardView.parseLines(raw) == [
+            "82% of morning habits stuck.",
+            "Your weekly rating averaged 7.5.",
+            "3 of 4 anchor days hit",
+        ])
+    }
+
+    @Test func backupRoundTripPreservesActionMasteryAndPrefs() throws {
+        let p = Profile()
+        p.timezone = tz
+        p.anchorLimit = 2
+        p.digestTime = "07:15"
+        p.lifePurpose = "Be present for my family and keep growing."
+        ctx.insert(p)
+
+        let h = habit("someone who meditates", created: Date().addingTimeInterval(-86_400 * 20))
+        h.action = "Meditate"
+        h.masteredAt = Date()
+        h.archivedAt = h.masteredAt
+        try ctx.save()
+
+        let data = try Exporter.run(ctx)
+        try Importer.eraseAll(ctx)
+        _ = try Importer.run(data, into: ctx)
+
+        let restoredProfile = try #require(try ctx.fetch(FetchDescriptor<Profile>()).first)
+        let restoredHabit = try #require(try ctx.fetch(FetchDescriptor<Habit>()).first)
+        #expect(restoredProfile.anchorLimit == 2)
+        #expect(restoredProfile.digestTime == "07:15")
+        #expect(restoredProfile.lifePurpose == "Be present for my family and keep growing.")
+        #expect(restoredHabit.action == "Meditate")
+        #expect(restoredHabit.masteredAt != nil)
+    }
+
+    @Test func pastedJSONAndChatPromptHandleEdgeCases() throws {
+        let prose = """
+        Here is {your} plan:
+        ```json
+        {"action": "Meditate", "why": "", "phases": []}
+        ```
+        Hope {that} helps!
+        """
+        let parsed = try #require(PastedHabitDesign.parse(prose))
+        var d = HabitDraft()
+        d.whyText = "Stay grounded"
+        d.extraPhases = [LadderStep(targetText: "15 minutes", targetCount: 21)]
+        parsed.apply(to: &d)
+        #expect(d.action == "Meditate")
+        #expect(d.whyText == "Stay grounded")
+        #expect(d.extraPhases.count == 1)
+
+        let modelLast = [ChatMessage(role: "model", text: "How did the week feel?")]
+        let prompt = AIEngine.chatPrompt(modelLast, modelName: "Companion", budget: 5000)
+        #expect(!prompt.contains("USER: How did the week feel?"))
+        #expect(prompt.contains("COMPANION: How did the week feel?"))
+    }
+
+    @Test func checkInOnlyDueOnSundayWithEstablishedHabit() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: tz)!
+        // 2026-12-06 is Sunday; 2026-12-07 is Monday.
+        let sunday = cal.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 17))!
+        let monday = cal.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9))!
+        let old = habit("Meditate", created: sunday.addingTimeInterval(-86_400 * 3))
+        let brandNew = habit("Read", created: sunday)
+
+        #expect(CheckInPack.current(habits: [old], checkIns: [], goals: [], now: sunday, tz: tz).isDue)
+        #expect(!CheckInPack.current(habits: [old], checkIns: [], goals: [], now: monday, tz: tz).isDue)
+        #expect(!CheckInPack.current(habits: [brandNew], checkIns: [], goals: [], now: sunday, tz: tz).isDue)
+    }
+
+    @Test func todaySortsByAlarmAndCueTimeOfDay() {
+        let now = Date()
+        let t0 = now.addingTimeInterval(-86_400 * 5)
+        let windDown = habit("Wind-down", created: t0)
+        windDown.isAnchor = true
+        windDown.cueType = "time"
+        windDown.cueTime = "21:00"
+
+        let untimed = habit("Stretch", created: t0.addingTimeInterval(30))
+        untimed.isAnchor = true
+
+        let meditate = habit("Meditate", created: t0.addingTimeInterval(60))
+        meditate.isAnchor = true
+        meditate.reminderEnabled = true
+        meditate.reminderTime = "06:30"
+
+        let p = TodayState.build([windDown, untimed, meditate], now: now, tz: tz)
+        #expect(TodayState.sorted(p).map(\.habit.title) == ["Meditate", "Wind-down", "Stretch"])
+    }
+
+    @Test func editingTargetCountSyncsPhaseReadyStatus() throws {
+        let h = habit("Meditate", created: Date().addingTimeInterval(-86_400 * 20))
+        h.cueType = "time"
+        h.cueTime = "07:00"
+        h.reminderEnabled = true
+        h.reminderTime = "07:00"
+        let p = Phase(phaseNumber: 1, targetText: "8 minutes")
+        p.targetCount = 2
+        p.status = "ready"
+        ctx.insert(p)
+        p.habit = h
+        for i in 0..<2 {
+            let l = HabitLog(date: LocalDate.shift(LocalDate.of(Date(), tz: tz), by: -i), status: "target")
+            ctx.insert(l)
+            l.habit = h
+            l.phase = p
+        }
+        try ctx.save()
+
+        // Raising targetCount above completedReps moves ready -> active; changing cueTime follows reminderTime.
+        var d = HabitDraft(h)
+        #expect(d.reminderTime == "")
+        d.cueTime = "19:00"
+        d.targetCount = 14
+        try HabitDesign.update(h, with: d, removedPhaseUids: [], ctx: ctx)
+        #expect(p.status == "active")
+        #expect(h.reminderTime == "19:00")
+
+        // Lowering targetCount to completedReps promotes active -> ready.
+        d.targetCount = 2
+        try HabitDesign.update(h, with: d, removedPhaseUids: [], ctx: ctx)
+        #expect(p.status == "ready")
+    }
+
+    @Test func bookFallbackAndBodyInsightsCopy() {
+        let fallback = BookIndex.fallbackPassages(for: "I keep breaking my streak and missing twice", k: 3, budget: 3000)
+        #expect(!fallback.isEmpty)
+        #expect(fallback.contains("[Framework 1:"))
+
+        #expect(BodyInsights.fmtMetric(.sleepMinutes, 59.6, legacyCopy: false) == "1h 00m")
+        #expect(BodyInsights.fmtMetric(.restingHr, 2.5, legacyCopy: false) == "2.5 bpm")
+        #expect(BodyInsights.fmtMetric(.hrvNight, 42.0, legacyCopy: false) == "42.0 ms")
     }
 }

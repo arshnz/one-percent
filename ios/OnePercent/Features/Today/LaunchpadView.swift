@@ -21,16 +21,21 @@ struct LaunchpadView: View {
     @State private var snoozeTick = 0
     @State private var confetti = 0
     @State private var selectedHabitUid: DetailSelection?
+    @State private var pendingEdit: Habit?
     @State private var showDone = true
     @State private var showRest = false
     @State private var showPaused = false
     /// The day being looked at, relative to today: −6 (the oldest day you can
     /// still log) to +6. Past days log as normal; future days are view-only.
     @State private var dayOffset = 0
+    /// Last actual local date seen while active; resets `dayOffset` on a new calendar day.
+    @State private var lastActiveDate = ""
 
     private struct DetailSelection: Identifiable {
         let uid: String
-        var id: String { uid }
+        let dayOffset: Int
+        let readOnly: Bool
+        var id: String { "\(uid)-\(dayOffset)" }
     }
 
     /// The workbook's cap on concurrent habits.
@@ -42,8 +47,8 @@ struct LaunchpadView: View {
         // Reading these keeps the view in step with every write, wherever it lands.
         let _ = (logs.count, phases.map(\.status), checkIns.count, snoozeTick)
         let todayPayload = TodayState.build(habits, now: now, tz: tz)
-        let viewNow = now.addingTimeInterval(Double(dayOffset) * 86_400)
-        let viewDate = LocalDate.of(viewNow, tz: tz)
+        let viewDate = LocalDate.shift(todayPayload.date, by: dayOffset)
+        let viewNow = dayOffset == 0 ? now : Self.noonDate(for: viewDate, tz: tz)
         // Looking back, a habit only shows from the day it was made.
         let visible = dayOffset < 0 ? habits.filter { LocalDate.of($0.createdAt, tz: tz) <= viewDate } : habits
         let payload = dayOffset == 0 ? todayPayload : TodayState.build(visible, now: viewNow, tz: tz)
@@ -51,8 +56,9 @@ struct LaunchpadView: View {
         let isFuture = dayOffset > 0
         let pack = CheckInPack.current(habits: habits, checkIns: checkIns, goals: goals, now: now, tz: tz)
         let live = habits.filter { $0.archivedAt == nil }
+        let active = live.filter { $0.pausedAt == nil }
         let paused = live.filter { $0.pausedAt != nil }
-        let canAdd = live.count < Self.slots
+        let canAdd = active.count < Self.slots
         let onAddHabit: () -> Void = { router.architect = ArchitectSeed() }
         let onEditHabit: (Habit) -> Void = { router.architect = ArchitectSeed(habit: $0) }
         let onOpenCompass: () -> Void = { router.tab = .compass }
@@ -62,8 +68,17 @@ struct LaunchpadView: View {
         let openAnchors = ordered.filter { TodayState.pinned($0, weekday: payload.weekday) && !isDone($0) }
         let openRest = ordered.filter { !TodayState.pinned($0, weekday: payload.weekday) && TodayState.tier($0, weekday: payload.weekday) < 2 && !isDone($0) }
         let doneItems = ordered.filter { isDone($0) }
+            .sorted { ($0.todayLog?.createdAt ?? .distantFuture) < ($1.todayLog?.createdAt ?? .distantFuture) }
         let offItems = ordered.filter { TodayState.tier($0, weekday: payload.weekday) == 2 && !isDone($0) }
-        let allVotesCast = !isFuture && !payload.habits.isEmpty && TodayState.remaining(payload) == 0
+        let hasRequired = ordered.contains { TodayState.tier($0, weekday: payload.weekday) == 0 }
+        let allVotesCast = !isFuture && hasRequired && TodayState.remaining(payload) == 0 && openRest.isEmpty
+        let isPureRestDay = !isFuture && !live.isEmpty && !payload.habits.isEmpty && !hasRequired && openRest.isEmpty && doneItems.isEmpty
+        let hasOpenHoldable = !isFuture && (openAnchors + openRest).contains { item in
+            let h = item.habit
+            let taper = h.kind == "break" && h.breakMode == "taper"
+            let yesNo = !taper && h.checkStyle == "yesno"
+            return !taper && !yesNo && item.todayLog?.status != "miss"
+        }
 
         NavigationStack {
             ScrollView {
@@ -90,8 +105,20 @@ struct LaunchpadView: View {
 
                     if live.isEmpty {
                         emptyState(onAddHabit)
+                    } else if dayOffset < 0 && payload.habits.isEmpty {
+                        Text("No habits were active on this day.")
+                            .font(.ui(14)).foregroundStyle(Theme.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                            .card()
                     } else if allVotesCast {
                         allDoneCard(isToday ? "All votes cast today" : "All votes cast")
+                    } else if isPureRestDay {
+                        Text("Rest day — nothing owed \(isToday ? "today" : "on this day").")
+                            .font(.ui(14)).foregroundStyle(Theme.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                            .card()
                     }
 
                     if !openAnchors.isEmpty {
@@ -110,6 +137,13 @@ struct LaunchpadView: View {
                         VStack(spacing: 10) {
                             ForEach(openRest) { item in row(item, payload: payload, readOnly: isFuture, onEdit: onEditHabit) }
                         }
+                    }
+
+                    if hasOpenHoldable {
+                        Text("Press and hold a card to vote · tap for details")
+                            .font(.ui(11.5)).foregroundStyle(Theme.faint)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 2)
                     }
 
                     if !doneItems.isEmpty {
@@ -146,20 +180,37 @@ struct LaunchpadView: View {
             .refreshable { now = Date() }
             .hidePhoneNavBar()
         }
-        .sheet(item: $selectedHabitUid) { sel in
+        .sheet(item: $selectedHabitUid, onDismiss: {
+            if let h = pendingEdit {
+                pendingEdit = nil
+                onEditHabit(h)
+            }
+        }) { sel in
             HabitDetailSheet(
                 habitUid: sel.uid,
                 tz: tz,
-                onEdit: onEditHabit,
+                dayOffset: sel.dayOffset,
+                readOnly: sel.readOnly,
+                onEdit: { pendingEdit = $0 },
                 onChanged: replan
             )
+            .toasts()
             .macSheet(width: 560, height: 680)
         }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 _ = WidgetBridge.flushPending(ctx: ctx, tz: tz)
-                now = Date()
+                let currentNow = Date()
+                let currentDay = LocalDate.of(currentNow, tz: tz)
+                if !lastActiveDate.isEmpty && lastActiveDate != currentDay {
+                    dayOffset = 0
+                }
+                lastActiveDate = currentDay
+                now = currentNow
             }
+        }
+        .onAppear {
+            if lastActiveDate.isEmpty { lastActiveDate = LocalDate.of(now, tz: tz) }
         }
         // The home-screen widget reads a snapshot of this screen.
         .task(id: WidgetBridge.snapshot(todayPayload, tz: tz)) { WidgetBridge.publish(todayPayload, tz: tz) }
@@ -189,7 +240,7 @@ struct LaunchpadView: View {
             weekday: payload.weekday,
             readOnly: readOnly,
             isActualToday: dayOffset == 0,
-            onOpenDetail: { selectedHabitUid = DetailSelection(uid: $0.uid) },
+            onOpenDetail: { selectedHabitUid = DetailSelection(uid: $0.uid, dayOffset: dayOffset, readOnly: readOnly) },
             onEdit: onEdit,
             onVoteConfetti: { confetti += 1 },
             onChanged: replan
@@ -217,6 +268,7 @@ struct LaunchpadView: View {
         let shown = LocalDate.shift(today, by: dayOffset)
         return HStack(spacing: 4) {
             daySlot(farPast ? "‹ \(DateText.shortWeekdayDay(shown))" : "‹ Past", on: farPast,
+                    disabled: dayOffset <= -6,
                     a11y: farPast ? DateText.dayMonth(shown) : "Earlier days") {
                 dayOffset = max(-6, min(dayOffset, -1) - 1)
             }
@@ -224,6 +276,7 @@ struct LaunchpadView: View {
             daySlot("Today", on: dayOffset == 0) { dayOffset = 0 }
             daySlot("Tomorrow", on: dayOffset == 1) { dayOffset = 1 }
             daySlot(farFuture ? "\(DateText.shortWeekdayDay(shown)) ›" : "Future ›", on: farFuture,
+                    disabled: dayOffset >= 6,
                     a11y: farFuture ? DateText.dayMonth(shown) : "Later days") {
                 dayOffset = min(6, max(dayOffset, 1) + 1)
             }
@@ -234,7 +287,7 @@ struct LaunchpadView: View {
         .padding(.horizontal, 4)
     }
 
-    private func daySlot(_ label: String, on: Bool, a11y: String? = nil, action: @escaping () -> Void) -> some View {
+    private func daySlot(_ label: String, on: Bool, disabled: Bool = false, a11y: String? = nil, action: @escaping () -> Void) -> some View {
         Button {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { action() }
         } label: {
@@ -242,12 +295,14 @@ struct LaunchpadView: View {
                 .font(.ui(13, weight: on ? .semibold : .medium))
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .foregroundStyle(on ? Theme.buttonText : Theme.ink2)
+                .opacity(disabled && !on ? 0.35 : 1)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .background(on ? Theme.button : Color.clear, in: Capsule())
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(disabled)
         .accessibilityLabel(a11y ?? label)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -285,7 +340,7 @@ struct LaunchpadView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Habit Coach")
+                .accessibilityLabel("Habit Coach and Theory")
                 if canAdd {
                     Button(action: onAdd) {
                         Image(systemName: "plus")
@@ -408,7 +463,7 @@ struct LaunchpadView: View {
                                 try DailyLoop.setPaused(h, false, ctx: ctx)
                                 toasts.show("Welcome back — this habit’s live again.")
                                 replan()
-                            } catch { toasts.error("Could not resume this habit") }
+                            } catch { toasts.error(error.localizedDescription) }
                         } label: {
                             Label("Resume", systemImage: "play.circle").font(.ui(13, weight: .semibold))
                                 .padding(.horizontal, 12).padding(.vertical, 8)
@@ -428,8 +483,19 @@ struct LaunchpadView: View {
 
     private func replan() { now = Date() }
 
+    /// Noon in `tz` for a given local ISO date, avoiding DST drift from raw ±86,400s math.
+    static func noonDate(for iso: String, tz: String) -> Date {
+        let parts = iso.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return Date() }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: tz) ?? .current
+        let comps = DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12, minute: 0)
+        return cal.date(from: comps) ?? Date()
+    }
+
     private var reminderInputs: Int {
         var h = Hasher()
+        h.combine(tz)
         h.combine(LocalDate.of(now, tz: tz))
         h.combine(profiles.first?.remindersEnabled)
         h.combine(profiles.first?.habitRemindersEnabled)
@@ -442,6 +508,12 @@ struct LaunchpadView: View {
         for x in habits {
             h.combine(x.uid); h.combine(x.reminderTime); h.combine(x.reminderEnabled); h.combine(x.pausedAt); h.combine(x.archivedAt)
             h.combine(x.scheduleType); h.combine(x.scheduleDays); h.combine(x.timesPerWeek); h.combine(x.title)
+            h.combine(x.action); h.combine(x.failSafeAction); h.combine(x.temptationBundle)
+            h.combine(x.cueType); h.combine(x.cueTime); h.combine(x.anchorRoutine); h.combine(x.cueLocation)
+            h.combine(x.avoidTrigger); h.combine(x.replacementAction)
+            if let p = Phases.current(x) {
+                h.combine(p.targetText); h.combine(p.status); h.combine(p.dailyLimit)
+            }
         }
         for l in logs { h.combine(l.date); h.combine(l.status) }
         for c in checkIns { h.combine(c.weekOf) }

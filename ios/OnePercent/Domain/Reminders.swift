@@ -156,10 +156,15 @@ enum Reminders {
         // ── The monthly "rate your areas" nudge ───────────────────────────
         //
         // `ratingNudge` is the day it's due (Compass.nudgeDate), or nil when
-        // it's switched off. Overdue means the next check-in time from now.
+        // it's switched off. When overdue, nudge on the next Sunday (at most
+        // once a week rather than nagging every single day).
         if let due = ratingNudge {
-            var date = max(due, today)
-            if date == today && prefs.checkInMinutes <= nowMin { date = LocalDate.shift(today, by: 1) }
+            var date = due
+            if date < today || (date == today && prefs.checkInMinutes <= nowMin) {
+                let wd = LocalDate.weekday(today)
+                let daysToSunday = wd == 0 ? (prefs.checkInMinutes > nowMin ? 0 : 7) : (7 - wd)
+                date = LocalDate.shift(today, by: daysToSunday)
+            }
             out.append(Planned(
                 id: "\(prefix)rating.\(date)", date: date, minutes: prefs.checkInMinutes,
                 title: "How’s life looking?",
@@ -181,21 +186,25 @@ enum Reminders {
     /// the card all phrase the same habit the same way.
     static func intentionLine(for h: Habit) -> String {
         if h.kind == "break" {
-            let instead = stripIWill(h.replacementAction?.trimmed.nonEmpty ?? "")
+            let rawInstead = h.replacementAction?.trimmed.nonEmpty ?? h.action?.trimmed.nonEmpty ?? ""
+            let instead = lowerFirst(stripIWill(rawInstead))
             let trigger = h.avoidTrigger?.trimmed.nonEmpty
             if let trigger, !instead.isEmpty { return "When \(trigger), I'll \(instead) instead" }
             if !instead.isEmpty { return "I'll \(instead) instead of slipping" }
             return "Stay free today — one clean day is a vote"
         }
-        let action = stripIWill(h.failSafeAction.trimmed)
+        let phaseTarget = Phases.current(h)?.targetText.trimmed.nonEmpty ?? ""
+        let fallbackAction = buildActionPhrase(h, target: phaseTarget)
+        let action = lowerFirst(stripIWill(h.failSafeAction.trimmed.nonEmpty ?? fallbackAction))
         var cue = ""
         switch h.cueType {
         case "habit_stack": if let a = h.anchorRoutine?.trimmed.nonEmpty { cue = "After I \(a)" }
-        case "time": if let t = h.cueTime?.trimmed.nonEmpty { cue = "At \(t)" }
+        case "time": if let t = h.cueTime?.trimmed.nonEmpty { cue = "At \(formatClock(t))" }
         case "location": if let l = h.cueLocation?.trimmed.nonEmpty { cue = "When I get to \(l)" }
         default: break
         }
         if cue.isEmpty { return action.isEmpty ? h.title : "I will \(action)" }
+        if action.isEmpty { return "\(cue) — \(h.title)" }
         return "\(cue), I will \(action)"
     }
 
@@ -203,12 +212,37 @@ enum Reminders {
         s.replacingOccurrences(of: #"^i will\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
     }
 
+    /// Combine a habit's action verb and current phase target into a natural phrase
+    /// ("Meditate for 8 minutes") so reminders never say "Time to 8 minutes".
+    private static func buildActionPhrase(_ h: Habit, target: String) -> String {
+        if let action = h.action?.trimmed.nonEmpty {
+            let line = TodayState.voteLine(action: action, target: target)
+            return line.main + (TodayState.amountPhrase(line.detail) ?? "")
+        }
+        return target
+    }
+
+    /// Lowercase the leading character unless the word is an acronym ("HIIT").
+    private static func lowerFirst(_ s: String) -> String {
+        guard let first = s.first else { return s }
+        if let second = s.dropFirst().first, second.isUppercase { return s }
+        return first.lowercased() + s.dropFirst()
+    }
+
+    private static func formatClock(_ raw: String) -> String {
+        guard let mins = LocalDate.parseHHMM(raw) else { return raw }
+        let h24 = mins / 60, m = mins % 60
+        let period = h24 < 12 ? "AM" : "PM"
+        let h12 = h24 % 12 == 0 ? 12 : h24 % 12
+        return m == 0 ? "\(h12) \(period)" : String(format: "%d:%02d %@", h12, m, period)
+    }
+
     /// Break habits get a pre-emptive guard at the moment of risk; build habits
     /// get the usual "cast your vote".
     static func text(for h: Habit) -> (String, String) {
-        let target = h.sortedPhases.first { $0.status == "active" }?.targetText ?? h.title
+        let phaseTarget = Phases.current(h)?.targetText.trimmed.nonEmpty ?? ""
         let bundle = h.temptationBundle?.trimmed.nonEmpty
-        let replacement = h.replacementAction?.trimmed.nonEmpty
+        let replacement = h.replacementAction?.trimmed.nonEmpty ?? h.action?.trimmed.nonEmpty
         let trigger = h.avoidTrigger?.trimmed.nonEmpty
         if h.kind == "break" {
             return (
@@ -216,8 +250,10 @@ enum Reminders {
                 replacement.map { "Your move instead: \($0)." } ?? "Ride out the urge — a clean day is the vote."
             )
         }
+        let what = buildActionPhrase(h, target: phaseTarget)
+        let prompt = what.isEmpty ? h.title : lowerFirst(what)
         return (
-            "Time to \(target)",
+            "Time to \(prompt)",
             bundle.map { "Make it a treat — \($0)." } ?? "Cast today's vote — even the 2-minute version counts."
         )
     }
@@ -269,7 +305,7 @@ enum Reminders {
             content.title = p.title
             content.body = p.body
             content.sound = .default
-            if p.id.hasPrefix("\(prefix)rating.") { content.userInfo = ["tab": "compass"] }
+            content.userInfo = ["tab": p.id.hasPrefix("\(prefix)rating.") ? "compass" : "today"]
             let req = UNNotificationRequest(identifier: p.id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: false))
             try? await center.add(req)
         }

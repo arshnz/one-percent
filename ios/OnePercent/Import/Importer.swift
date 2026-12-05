@@ -35,8 +35,17 @@ enum Importer {
         profile.name = export.user.name
         profile.timezone = export.user.timezone
         profile.personalContext = export.user.personalContext
+        profile.lifePurpose = export.user.lifePurpose
         profile.assessment = export.user.assessment
         profile.createdAt = export.user.createdAt
+        if let v = export.user.remindersEnabled { profile.remindersEnabled = v }
+        if let v = export.user.habitRemindersEnabled { profile.habitRemindersEnabled = v }
+        if let v = export.user.digestEnabled { profile.digestEnabled = v }
+        if let v = export.user.digestTime { profile.digestTime = v }
+        if let v = export.user.checkInNudgeEnabled { profile.checkInNudgeEnabled = v }
+        if let v = export.user.checkInTime { profile.checkInTime = v }
+        if let v = export.user.anchorLimit { profile.anchorLimit = v }
+        if let v = export.user.ratingNudgeEnabled { profile.ratingNudgeEnabled = v }
         ctx.insert(profile)
 
         // The web app had one workstation per user in practice; if there were
@@ -78,6 +87,7 @@ enum Importer {
                 habit.frictionDevice = h.frictionDevice
                 habit.checkStyle = h.checkStyle
                 habit.checkQuestion = h.checkQuestion
+                habit.action = h.action
                 habit.whyText = h.whyText
                 habit.whyImageData = h.whyImageUrl.flatMap(dataURL)
                 habit.anchorRoutine = h.anchorRoutine
@@ -100,6 +110,7 @@ enum Importer {
                 habit.systemFocusConfirmed = h.systemFocusConfirmed
                 habit.sectionNotes = h.sectionNotes
                 habit.isAnchor = h.isAnchor ?? false
+                habit.masteredAt = h.masteredAt
                 habit.pausedAt = h.pausedAt
                 habit.archivedAt = h.archivedAt
                 habit.createdAt = h.createdAt

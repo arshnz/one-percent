@@ -104,7 +104,12 @@ struct HabitDraft {
         definitionOfDone = phase?.definitionOfDone ?? ""
         targetCount = phase?.targetCount ?? 14
         dailyLimit = phase?.dailyLimit ?? 2
-        reminderTime = h.reminderTime ?? ""
+        // If the reminder was following a time cue, keep it blank so changing the cue time updates the reminder too.
+        if h.cueType == "time", let rt = h.reminderTime?.trimmed, let ct = h.cueTime?.trimmed, rt == ct {
+            reminderTime = ""
+        } else {
+            reminderTime = h.reminderTime ?? ""
+        }
         reminderEnabled = h.reminderEnabled
         healthMetric = h.healthMetric ?? ""
         healthThreshold = h.healthThreshold ?? HealthMetric(rawValue: healthMetric)?.defaultThreshold ?? 0
@@ -242,11 +247,17 @@ enum HabitDesign {
     }
 
     /// Create a habit with its fail-safe and the whole ladder: step 1 active,
-    /// the rest locked behind it.
+    /// the rest locked behind it. `countPausedInCap` preserves the legacy web
+    /// cap check for golden-test replay; the app itself lets pausing free a slot.
     @discardableResult
-    static func create(_ d: HabitDraft, now: Date = Date(), ctx: ModelContext) throws -> Habit {
+    static func create(_ d: HabitDraft, now: Date = Date(), countPausedInCap: Bool = false, ctx: ModelContext) throws -> Habit {
         try checkRules(d)
-        let live = try ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil })).count
+        let live: Int
+        if countPausedInCap {
+            live = try ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil })).count
+        } else {
+            live = try ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil && $0.pausedAt == nil })).count
+        }
         guard live < maxHabits else { throw DesignError.atCap }
 
         let h = Habit(title: d.title.trimmed, failSafeAction: d.failSafeAction.trimmed)
@@ -284,8 +295,14 @@ enum HabitDesign {
             phase.definitionOfDone = clean(d.definitionOfDone)
             phase.targetCount = d.targetCount
             phase.dailyLimit = rules.taper ? d.dailyLimit : nil
-            // Made lifelong while waiting on its check: nothing to check now.
-            if d.ongoing && phase.status == "ready" { phase.status = "active" }
+            let reps = Phases.completedReps(phase)
+            if d.ongoing {
+                if phase.status == "ready" { phase.status = "active" }
+            } else if phase.status == "ready" && reps < d.targetCount {
+                phase.status = "active"
+            } else if phase.status == "active" && d.targetCount > 0 && reps >= d.targetCount {
+                phase.status = "ready"
+            }
             phase.updatedAt = Date()
         }
         for uid in removedPhaseUids {

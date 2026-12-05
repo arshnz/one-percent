@@ -15,8 +15,15 @@ final class NotificationTaps: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().delegate = shared
     }
 
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let tab = response.notification.request.content.userInfo["tab"] as? String
+        let tab = (response.notification.request.content.userInfo["tab"] as? String) ?? "today"
         await MainActor.run {
             pendingTab = tab
             flush()
@@ -26,6 +33,13 @@ final class NotificationTaps: NSObject, UNUserNotificationCenterDelegate {
     @MainActor private func flush() {
         guard let router, let tab = pendingTab else { return }
         pendingTab = nil
-        if tab == "compass" { router.tab = .compass }
+        router.architect = nil
+        router.showCoach = false
+        router.showSettings = false
+        switch tab {
+        case "compass": router.tab = .compass
+        case "momentum": router.tab = .momentum
+        default: router.tab = .today
+        }
     }
 }

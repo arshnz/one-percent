@@ -22,6 +22,8 @@ import SwiftData
     var name: String?
     var timezone: String = "Pacific/Auckland"
     var personalContext: String?
+    /// Free-text statement of life purpose, shown at the top of the Compass.
+    var lifePurpose: String?
     /// JSON — the Compass self-assessment.
     var assessment: String?
     /// JSON — an in-progress Compass draft.

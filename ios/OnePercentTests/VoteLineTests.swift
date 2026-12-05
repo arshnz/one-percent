@@ -84,4 +84,10 @@ struct AmountPhraseTests {
     @Test func breakHabitsKeepTheirMilestoneOutOfTheSentence() {
         #expect(HabitSentence.amountText(draft(action: "skip the scroll", target: "Stay scroll-free 14 days", kind: "break")) == nil)
     }
+
+    @Test func identityTextStripsMultipleTrailingPeriods() {
+        #expect(HabitSentence.identityText("someone who prioritises his mental health..") == "someone who prioritises his mental health")
+        #expect(HabitSentence.identityText("I am someone who sleeps well. .") == "someone who sleeps well")
+        #expect(HabitSentence.identityText("...") == nil)
+    }
 }

@@ -335,7 +335,7 @@ struct MacTodayView: View {
     }
 
     private func subtitle(_ item: HabitToday) -> String {
-        if let wp = item.weekProgress { return "\(wp.hits) of \(wp.quota) this week" }
+        if let wp = item.weekProgress { return "\(wp.hits) of \(item.habit.timesPerWeek ?? wp.quota) this week" }
         return item.phase?.targetText ?? ""
     }
 
@@ -406,7 +406,7 @@ struct MacHabitDetail: View {
             }
         }
         .task(id: "\(habit.uid)-\(logs.count)-\(phases.count)") {
-            let data = Momentum.compute(habits: habits, checkIns: checkIns, now: now, tz: tz)
+            let data = Momentum.compute(habits: habits, checkIns: checkIns, now: now, tz: tz, includeUnloggedToday: false)
             trajectory = data.trajectory.first { $0.habit.uid == habit.uid }
         }
     }

@@ -90,6 +90,11 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
             .appendingPathComponent(pendingFileName)
     }
 
+    static func clear() {
+        if let url { try? FileManager.default.removeItem(at: url) }
+        if let pendingURL { try? FileManager.default.removeItem(at: pendingURL) }
+    }
+
     static func load() -> WidgetSnapshot? {
         guard let url, let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
@@ -190,7 +195,8 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         let tz = TimeZone(identifier: timezone) ?? .current
         let today = Self.iso(now, tz: tz)
         if today == date {
-            let shown = rows.filter { !$0.offToday || $0.done }
+            let visible = rows.filter { !$0.offToday || $0.done }
+            let shown = visible.filter { !$0.done } + visible.filter(\.done)
             let left = shown.filter { !$0.optionalToday && !$0.offToday && !$0.done }.count
             return Day(rows: shown, votesLeft: left, carriedOver: false)
         }
