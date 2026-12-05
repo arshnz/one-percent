@@ -503,7 +503,8 @@ enum ActionBackfill {
         let habits = (try? ctx.fetch(FetchDescriptor<Habit>(predicate: #Predicate { $0.archivedAt == nil }))) ?? []
         for h in habits where h.action?.trimmed.nonEmpty == nil && !done.contains(h.uid) {
             let target = h.sortedPhases.first { $0.status == "active" || $0.status == "ready" }?.targetText ?? ""
-            var facts = ["Identity: \(h.title)", "Daily target: \(target)", "2-minute version: \(h.failSafeAction)"]
+            var facts = ["Identity: \(h.title)", "Daily target: \(target)"]
+            if let f = h.failSafeAction.trimmed.nonEmpty { facts.append("2-minute version: \(f)") }
             if h.kind == "break" {
                 facts.append("This is a habit being BROKEN. Name what they do instead, or the act of resisting.")
                 if let r = h.replacementAction?.trimmed.nonEmpty { facts.append("Instead they will: \(r)") }

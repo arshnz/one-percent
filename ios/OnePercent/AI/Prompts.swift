@@ -75,7 +75,7 @@ enum Prompts {
         - action: a short imperative verb phrase, 1–3 words, no numbers (e.g. "Meditate", "Go for a walk"). It leads the habit's card on Today.
         - title: the type of person they're becoming, written to complete "so that I can become …" (e.g. "an active person", "someone who reads every night"). Specific, not "healthy".
         - cueType: exactly one of "habit_stack", "time", "location" — the most reliable trigger. Fill only the matching field: anchorRoutine (a stable existing routine, e.g. "pour my morning coffee"), cueTime (24-hour HH:MM), or cueLocation (a specific place).
-        - failSafeAction: the permanent 2-minute version — ONE tiny action doable in under two minutes (e.g. "put on my running shoes"). Never a full session. No "and".
+        - failSafeAction: optional — the permanent 2-minute version for hard days, ONE tiny action doable in under two minutes (e.g. "put on my running shoes"). Never a full session. No "and".
         - targetText: the starting amount, with a number and unit (e.g. "5 mins"), smaller than feels useful. Leave it empty if the habit has no amount (e.g. going to bed on time).
         - definitionOfDone: the exact, unambiguous finish line.
         - targetCount: reps before the Automaticity Check (typically 14–30). Use 0 for a lifelong habit that should never be checked off (e.g. sleep on time).
@@ -92,7 +92,7 @@ enum Prompts {
         - avoidTrigger: the single biggest cue that sets it off — the thing to make invisible.
         - cueType + its field: the moment of highest risk (cueTime as 24-hour HH:MM is usually best; else anchorRoutine or cueLocation).
         - replacementAction: what to do instead when the urge hits.
-        - failSafeAction: the 2-minute resist — one tiny action to ride out the urge. No "and".
+        - failSafeAction: optional — the 2-minute resist, one tiny action to ride out the urge. No "and".
         - frictionDevice: the commitment device that makes it difficult (e.g. "phone charges in the kitchen").
         - temptationBundle: the real cost — one sharp line that makes it unattractive.
         - celebration: an accountability hook that makes a relapse unsatisfying.
@@ -400,7 +400,7 @@ enum Prompts {
                 if let g = h.goal?.title { bits.append("— toward: \(g)") }
                 if let w = h.whyText?.trimmed.nonEmpty { bits.append("— their why: \(w)") }
                 if let phase { bits.append("— current step: \(phase.targetText)") }
-                bits.append("— fail-safe: \(h.failSafeAction)")
+                if !h.failSafeAction.trimmed.isEmpty { bits.append("— fail-safe: \(h.failSafeAction)") }
                 if let o = obstacles[h.uid], !o.isEmpty { bits.append("— what's been getting in the way (last 30 days): \(formatObstacles(o))") }
                 parts.append(bits.joined(separator: " "))
             }

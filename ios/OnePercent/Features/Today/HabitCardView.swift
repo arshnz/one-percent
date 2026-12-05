@@ -402,7 +402,7 @@ struct HabitCardView: View {
 
     private var holdPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(failSafe ? h.failSafeAction : target).font(.ui(16.5, weight: .semibold)).foregroundStyle(Theme.ink).padding(.bottom, 4)
+            Text(failSafe ? (h.failSafeAction.trimmed.nonEmpty ?? (breaking ? "Ride out the urge" : "Any small version")) : target).font(.ui(16.5, weight: .semibold)).foregroundStyle(Theme.ink).padding(.bottom, 4)
             if failSafe {
                 Text(breaking ? "Feeling the urge and holding is the vote. The 2-minute resist always counts." : "Showing up is the vote. The 2-minute version never scales away.")
                     .font(.ui(12.5)).foregroundStyle(Theme.accent).padding(.bottom, 16)

@@ -48,7 +48,9 @@ struct ArchitectView: View {
     private var needsTarget: Bool { editing == nil || editing.flatMap(HabitDesign.editingPhase) != nil }
     private var activeGoals: [Goal] { goals.filter { $0.status == "active" } }
     private var atCap: Bool { editing == nil && live.count >= HabitDesign.maxHabits }
-    private var valid: Bool { HabitDesign.isValid(finished(d), editing: editing, liveCount: live.count) && sentenceMissing.isEmpty }
+    private var valid: Bool {
+        HabitDesign.isValid(finished(d), editing: editing, liveCount: live.count, requireFailSafe: false) && sentenceMissing.isEmpty
+    }
 
     /// The draft as it will be saved: the action starts with a capital (the
     /// composer types lowercase so the sentence reads well), and a blank
@@ -177,7 +179,6 @@ struct ArchitectView: View {
                 targetSection
                 repeatSection
                 if needsTarget { checkSection }
-                fallbackSection
                 reminderSection
                 if !activeGoals.isEmpty { goalSection }
                 fineTuneSection
@@ -227,6 +228,8 @@ struct ArchitectView: View {
             TextField("My phone within reach in bed", text: $d.avoidTrigger, axis: .vertical).inputBox()
             label("When the urge hits, I’ll instead…")
             TextField("read one page of a paper book", text: $d.replacementAction, axis: .vertical).inputBox()
+            label("And if it’s strong, my 2-minute resist is… (optional)")
+            failSafeField
         }
     }
 
@@ -235,9 +238,14 @@ struct ArchitectView: View {
             section(breaking ? "Milestone" : "How much") {
                 Text("This habit’s current phase has graduated. Set the next \(breaking ? "milestone" : "target") from its detail card on Today.")
                     .font(.ui(13)).foregroundStyle(Theme.faint)
+                if !breaking {
+                    label("On a hard day — the 2-minute version").padding(.top, 6)
+                    failSafeField
+                }
             }
         } else {
-            section(breaking ? (taper ? "Daily cap" : "Milestone") : "How much, to start?", trailing: "Optional") {
+            section(breaking ? (taper ? "Daily cap" : "Milestone") : "How much?", trailing: "Optional") {
+                if !breaking { label("To start") }
                 TextField(breaking ? (taper ? "≤2 a day" : "Stay scroll-free after 10pm") : "5 mins", text: $d.targetText, axis: .vertical)
                     .inputBox()
                 if taper {
@@ -247,6 +255,10 @@ struct ArchitectView: View {
                      ? "Leave it blank and every clean day counts the same."
                      : "Start smaller than feels useful — it grows each time you pass a check. Leave it blank if there’s no amount, like going to bed on time.")
                     .font(.ui(12)).foregroundStyle(Theme.faint)
+                if !breaking {
+                    label("On a hard day — the 2-minute version").padding(.top, 6)
+                    failSafeField
+                }
             }
         }
     }
@@ -317,18 +329,18 @@ struct ArchitectView: View {
         return opts + [0]
     }
 
-    private var fallbackSection: some View {
-        section(breaking ? "2-minute resist" : "2-minute version") {
-            TextField(breaking ? "Put phone face-down and take 3 breaths" : "Put on running shoes and step outside", text: $d.failSafeAction, axis: .vertical)
-                .inputBox()
-            if !d.failSafeAction.trimmed.isEmpty && !Concreteness.failSafeIsTiny(d.failSafeAction) {
-                Text("That looks bigger than two minutes — shrink it to one tiny action.")
-                    .font(.ui(12)).foregroundStyle(Theme.amber)
-            } else {
-                Text(breaking ? "Feeling the urge and holding still counts as a clean day."
-                     : "For hard days. Showing up is the vote, and this tiny version still counts.")
-                    .font(.ui(12)).foregroundStyle(Theme.faint)
-            }
+    /// The 2-minute version (or, breaking, the 2-minute resist). Optional: the
+    /// fail-safe vote works either way; naming it just makes it easier to reach for.
+    @ViewBuilder private var failSafeField: some View {
+        TextField(breaking ? "put my phone face-down and take 3 breaths" : "put on my running shoes", text: $d.failSafeAction, axis: .vertical)
+            .inputBox()
+        if !d.failSafeAction.trimmed.isEmpty && !Concreteness.failSafeIsTiny(d.failSafeAction) {
+            Text("That looks bigger than two minutes — shrink it to one tiny action.")
+                .font(.ui(12)).foregroundStyle(Theme.amber)
+        } else {
+            Text(breaking ? "Feeling the urge and holding still counts as a clean day."
+                 : "The tiny version that still counts as a vote, so a rough day never breaks the chain.")
+                .font(.ui(12)).foregroundStyle(Theme.faint)
         }
     }
 
@@ -395,7 +407,6 @@ struct ArchitectView: View {
     private var missing: [String] {
         var out = sentenceMissing
         if breaking && d.avoidTrigger.trimmed.isEmpty { out.append("the trigger to remove") }
-        if d.failSafeAction.trimmed.isEmpty { out.append(breaking ? "a 2-minute resist" : "a 2-minute version") }
         if d.scheduleType == "days" && d.days.isEmpty { out.append("at least one day") }
         if !d.ongoing && d.extraPhases.contains(where: { $0.targetText.trimmed.isEmpty }) { out.append("a target for every later step") }
         return out

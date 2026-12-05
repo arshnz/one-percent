@@ -159,9 +159,12 @@ enum HabitDesign {
     }
 
     /// The Architect's save gate.
-    static func isValid(_ d: HabitDraft, editing: Habit?, liveCount: Int) -> Bool {
+    /// The 2-minute version is optional in the Architect (the fail-safe vote
+    /// works without it); `requireFailSafe` keeps the original web rule for the
+    /// golden tests.
+    static func isValid(_ d: HabitDraft, editing: Habit?, liveCount: Int, requireFailSafe: Bool = true) -> Bool {
         let needsTarget = editing == nil || editingPhase(editing!) != nil
-        return !d.title.trimmed.isEmpty && cueValid(d) && !d.failSafeAction.trimmed.isEmpty
+        return !d.title.trimmed.isEmpty && cueValid(d) && (!requireFailSafe || !d.failSafeAction.trimmed.isEmpty)
             && (!needsTarget || (!d.targetText.trimmed.isEmpty && d.targetCount >= 0))
             && d.extraPhases.allSatisfy { !$0.targetText.trimmed.isEmpty && $0.targetCount > 0 }
             && (d.scheduleType == "weekly" || !d.days.isEmpty)
