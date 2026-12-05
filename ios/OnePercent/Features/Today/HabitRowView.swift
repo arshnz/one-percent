@@ -11,8 +11,13 @@ import UIKit
 // missed cards keep their buttons and the long-press quick menu.
 struct HabitRowView: View {
     let item: HabitToday
+    /// The day this row logs against — today, or an earlier day picked on Today.
     let today: String
     let weekday: Int
+    /// A future day: show what's planned, but nothing can be logged yet.
+    var readOnly = false
+    /// False when Today is showing another day, so copy says "due", not "due today".
+    var isActualToday = true
     var onOpenDetail: (Habit) -> Void
     var onEdit: ((Habit) -> Void)?
     let onVoteConfetti: () -> Void
@@ -77,11 +82,11 @@ struct HabitRowView: View {
 
     /// The plain "go do it" card: hold anywhere to cast the vote. Yes/no,
     /// taper, done and missed cards keep their buttons and the quick menu.
-    private var holdable: Bool { !done && !relapsedToday && !taper && !yesNo }
+    private var holdable: Bool { !readOnly && !done && !relapsedToday && !taper && !yesNo }
 
     private var isGrayedOut: Bool { wp.map { $0.remaining == 0 && !done } ?? (!isRequiredToday && !done) }
     private var bannerDismissed: Bool { JSONText.decode([String: String].self, bannerDismissals, default: [:])[h.uid] == today }
-    private var danger: Bool { isRequiredToday && !done && item.wasPreviousMissed && !bannerDismissed }
+    private var danger: Bool { !readOnly && isRequiredToday && !done && item.wasPreviousMissed && !bannerDismissed }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -146,7 +151,7 @@ struct HabitRowView: View {
                                         pill("Never miss twice", fg: Theme.red, bg: Theme.redSoft)
                                     }
                                     if let wp, !done, wp.remaining > 0 {
-                                        Text(wp.obligatedToday ? "\(wp.hits)/\(wp.quota) · due today" : "\(wp.hits)/\(wp.quota) this week")
+                                        Text(wp.obligatedToday ? "\(wp.hits)/\(wp.quota) · due\(isActualToday ? " today" : "")" : "\(wp.hits)/\(wp.quota) this week")
                                             .font(.ui(10.5, weight: .medium))
                                             .foregroundStyle(wp.obligatedToday ? Theme.red : Theme.faint)
                                     }
@@ -167,7 +172,7 @@ struct HabitRowView: View {
                     if holdable {
                         Button(breaking ? "Log a clean day" : "Cast your vote") { complete(failSafe: false) }
                     }
-                    if !done && !relapsedToday && !taper {
+                    if !readOnly && !done && !relapsedToday && !taper {
                         Button(breaking ? "Log 2-minute resist" : "Log fail-safe") { complete(failSafe: true) }
                     }
                     Button(h.isAnchor ? "Unpin anchor" : "Make anchor") { toggleAnchor() }
@@ -176,7 +181,7 @@ struct HabitRowView: View {
 
                 // Separate sibling button (never nested inside the row Button) so
                 // VoiceOver focuses and activates Automaticity Check cleanly.
-                if checkDue {
+                if checkDue && !readOnly {
                     Button { sheet = .check } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "sparkles").font(.ui(10)).accessibilityHidden(true)
@@ -247,7 +252,7 @@ struct HabitRowView: View {
                 withAnimation(.easeOut(duration: 0.2)) { holdProgress = 0 }
             }
         }
-        .modifier(QuickMenu(enabled: !holdable) { contextMenuItems })
+        .modifier(QuickMenu(enabled: !holdable && !readOnly) { contextMenuItems })
         .sensoryFeedback(.success, trigger: voteTick)
         .sheet(item: $sheet) { sheetView($0).macSheet(width: 520, height: 620) }
         .confirmationDialog("Pause this habit?", isPresented: $confirmPause, titleVisibility: .visible) {
@@ -292,7 +297,7 @@ struct HabitRowView: View {
         if !done, let when = whenInfo { parts.append(when.text) }
         if danger { parts.append("Never miss twice") }
         if let wp, !done, wp.remaining > 0 {
-            parts.append(wp.obligatedToday ? "\(wp.hits) of \(wp.quota) this week, due today" : "\(wp.hits) of \(wp.quota) this week")
+            parts.append(wp.obligatedToday ? "\(wp.hits) of \(wp.quota) this week, due\(isActualToday ? " today" : "")" : "\(wp.hits) of \(wp.quota) this week")
         }
         return parts.joined(separator: ", ")
     }
@@ -372,7 +377,13 @@ struct HabitRowView: View {
     // MARK: Trailing Action Control
 
     @ViewBuilder private var trailingControl: some View {
-        if done {
+        if readOnly {
+            Circle()
+                .strokeBorder(Theme.faint.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                .frame(width: 34, height: 34)
+                .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
+        } else if done {
             Button { clear(today) } label: {
                 Image(systemName: votedFailSafe ? "bolt.fill" : "checkmark")
                     .font(.ui(14, weight: .bold))
