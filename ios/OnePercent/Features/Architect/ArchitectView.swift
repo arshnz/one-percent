@@ -48,7 +48,21 @@ struct ArchitectView: View {
     private var needsTarget: Bool { editing == nil || editing.flatMap(HabitDesign.editingPhase) != nil }
     private var activeGoals: [Goal] { goals.filter { $0.status == "active" } }
     private var atCap: Bool { editing == nil && live.count >= HabitDesign.maxHabits }
-    private var valid: Bool { HabitDesign.isValid(d, editing: editing, liveCount: live.count) && sentenceMissing.isEmpty }
+    private var valid: Bool { HabitDesign.isValid(finished(d), editing: editing, liveCount: live.count) && sentenceMissing.isEmpty }
+
+    /// The draft as it will be saved: the action starts with a capital (the
+    /// composer types lowercase so the sentence reads well), and a blank
+    /// starting amount falls back to the action — "Go to bed on time" needs no
+    /// separate target, and the Today card shows just the action.
+    private func finished(_ draft: HabitDraft) -> HabitDraft {
+        var out = draft
+        let action = out.action.trimmed
+        if !action.isEmpty { out.action = action.prefix(1).uppercased() + action.dropFirst() }
+        if out.targetText.trimmed.isEmpty {
+            out.targetText = out.action.trimmed.nonEmpty ?? TodayState.shortName(out.title)
+        }
+        return out
+    }
     private var reps: String { breaking ? "clean days" : "reps" }
 
     var body: some View {
@@ -218,17 +232,21 @@ struct ArchitectView: View {
 
     @ViewBuilder private var targetSection: some View {
         if editing != nil && !needsTarget {
-            section(breaking ? "Milestone" : "Daily target") {
+            section(breaking ? "Milestone" : "How much") {
                 Text("This habit’s current phase has graduated. Set the next \(breaking ? "milestone" : "target") from its detail card on Today.")
                     .font(.ui(13)).foregroundStyle(Theme.faint)
             }
         } else {
-            section(breaking ? (taper ? "Daily cap" : "Milestone") : "Daily target") {
-                TextField(breaking ? (taper ? "≤2 a day" : "Stay scroll-free after 10pm") : "Walk 15 mins", text: $d.targetText, axis: .vertical)
+            section(breaking ? (taper ? "Daily cap" : "Milestone") : "How much, to start?", trailing: "Optional") {
+                TextField(breaking ? (taper ? "≤2 a day" : "Stay scroll-free after 10pm") : "5 mins", text: $d.targetText, axis: .vertical)
                     .inputBox()
                 if taper {
                     Stepper("Daily limit: \(d.dailyLimit)", value: $d.dailyLimit, in: 0...1000).font(.ui(14))
                 }
+                Text(breaking
+                     ? "Leave it blank and every clean day counts the same."
+                     : "Start smaller than feels useful — it grows each time you pass a check. Leave it blank if there’s no amount, like going to bed on time.")
+                    .font(.ui(12)).foregroundStyle(Theme.faint)
             }
         }
     }
@@ -377,7 +395,6 @@ struct ArchitectView: View {
     private var missing: [String] {
         var out = sentenceMissing
         if breaking && d.avoidTrigger.trimmed.isEmpty { out.append("the trigger to remove") }
-        if needsTarget && d.targetText.trimmed.isEmpty { out.append(breaking ? (taper ? "a daily cap" : "a milestone") : "a daily target") }
         if d.failSafeAction.trimmed.isEmpty { out.append(breaking ? "a 2-minute resist" : "a 2-minute version") }
         if d.scheduleType == "days" && d.days.isEmpty { out.append("at least one day") }
         if !d.ongoing && d.extraPhases.contains(where: { $0.targetText.trimmed.isEmpty }) { out.append("a target for every later step") }
@@ -582,7 +599,7 @@ struct ArchitectView: View {
                         .foregroundStyle(Theme.faint)
                         .accessibilityLabel("Remove step \(i + 2)")
                     }
-                    Field(breaking ? (taper ? "Daily cap" : "Milestone") : "Daily target") {
+                    Field(breaking ? (taper ? "Daily cap" : "Milestone") : "How much") {
                         TextField("Walk 25 mins", text: $step.targetText, axis: .vertical)
                     }
                     if taper {
@@ -711,7 +728,7 @@ struct ArchitectView: View {
 
     private func save() {
         guard valid else { return }
-        var out = d
+        var out = finished(d)
         // The reminder picker always shows a time; keep the one it shows.
         if out.reminderEnabled && out.reminderTime.trimmed.isEmpty && !(out.cueType == "time" && !out.cueTime.trimmed.isEmpty) {
             out.reminderTime = reminderShown

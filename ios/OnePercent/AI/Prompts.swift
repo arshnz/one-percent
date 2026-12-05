@@ -76,7 +76,7 @@ enum Prompts {
         - title: the type of person they're becoming, written to complete "so that I can become …" (e.g. "an active person", "someone who reads every night"). Specific, not "healthy".
         - cueType: exactly one of "habit_stack", "time", "location" — the most reliable trigger. Fill only the matching field: anchorRoutine (a stable existing routine, e.g. "pour my morning coffee"), cueTime (24-hour HH:MM), or cueLocation (a specific place).
         - failSafeAction: the permanent 2-minute version — ONE tiny action doable in under two minutes (e.g. "put on my running shoes"). Never a full session. No "and".
-        - targetText: the daily target, with a number and unit (e.g. "Walk 15 mins").
+        - targetText: the starting amount, with a number and unit (e.g. "5 mins"), smaller than feels useful. Leave it empty if the habit has no amount (e.g. going to bed on time).
         - definitionOfDone: the exact, unambiguous finish line.
         - targetCount: reps before the Automaticity Check (typically 14–30). Use 0 for a lifelong habit that should never be checked off (e.g. sleep on time).
         - phases: only if targetCount > 0 — up to 4 LATER steps that unlock one by one after each check, each {targetText, definitionOfDone, targetCount}, rising gently.
@@ -145,7 +145,7 @@ enum Prompts {
             "The habit",
             "- \(breaking ? "What I'll do instead" : "What I'll do") (action): \(v(d.action))",
             "- Who I'll become (title): \(v(d.title))",
-            "- \(breaking ? (d.taper ? "Daily cap" : "Milestone") : "Daily target") (targetText): \(v(d.targetText))",
+            "- \(breaking ? (d.taper ? "Daily cap" : "Milestone") : "Starting amount, optional") (targetText): \(v(d.targetText))",
             "- Done when (definitionOfDone): \(v(d.definitionOfDone))",
         ]
         if d.taper { lines.append("- Daily limit (dailyLimit): \(d.dailyLimit)") }
