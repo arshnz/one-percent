@@ -35,11 +35,17 @@ struct MomentumView: View {
     @State private var deepDive: DeepDive?
     @State private var selectedHabitUid: HabitSelection?
     @State private var openSprint: Sprint?
+    @State private var activeInfo: MetricInfo?
     #if os(macOS)
     @State private var rangeDays = 182
     #else
     @State private var rangeDays = 91
     #endif
+
+    private enum MetricInfo: String, Identifiable {
+        case thisWeek, last30Days
+        var id: String { rawValue }
+    }
 
     private struct HabitSelection: Identifiable {
         let uid: String
@@ -245,31 +251,62 @@ struct MomentumView: View {
             return ("Building history", Theme.faint)
         }()
 
+        let weekInfo = real.weekTarget > 0
+            ? "You’ve completed \(real.weekDone) of the \(real.weekTarget) habit sessions scheduled across your active habits from Monday to Sunday this week. Paused habits aren’t counted."
+            : "Counts how many scheduled habit sessions you’ve completed across your active habits from Monday to Sunday this week."
+        let monthInfo: String = {
+            let base = real.last30Scheduled > 0
+                ? "Across all active habits over the past 30 days, you completed \(real.last30Done) of \(real.last30Scheduled) scheduled sessions (\(real.last30Pct ?? 0)%)."
+                : "Your plain completion rate (done ÷ scheduled) across all active habits over the past 30 days."
+            return base + " Unlogged today and rest days aren’t counted against you."
+        }()
+
         return HStack(spacing: 10) {
             metricTile(
                 label: "This week",
                 value: real.weekTarget > 0 ? "\(real.weekDone)/\(real.weekTarget)" : "—",
                 valueTint: weekComplete ? Theme.green : Theme.ink,
                 caption: weekSub,
-                captionTint: weekComplete ? Theme.green : Theme.faint
+                captionTint: weekComplete ? Theme.green : Theme.faint,
+                info: .thisWeek,
+                infoText: weekInfo
             )
             metricTile(
                 label: "Last 30 days",
                 value: monthValue,
                 valueTint: Theme.ink,
                 caption: monthSub.text,
-                captionTint: monthSub.tint
+                captionTint: monthSub.tint,
+                info: .last30Days,
+                infoText: monthInfo
             )
         }
     }
 
-    private func metricTile(label: String, value: String, valueTint: Color, caption: String, captionTint: Color) -> some View {
+    private func metricTile(label: String, value: String, valueTint: Color, caption: String, captionTint: Color, info: MetricInfo, infoText: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(caps(label))
-                .font(.ui(10, weight: .semibold))
-                .capsTracking(1.1)
-                .foregroundStyle(Theme.faint)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(caps(label))
+                    .font(.ui(10, weight: .semibold))
+                    .capsTracking(1.1)
+                    .foregroundStyle(Theme.faint)
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Button {
+                    activeInfo = (activeInfo == info) ? nil : info
+                } label: {
+                    Image(systemName: "info.circle")
+                        .font(.ui(12))
+                        .foregroundStyle(Theme.faint)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Explain \(label)")
+                .popover(isPresented: Binding(get: { activeInfo == info }, set: { if !$0 { activeInfo = nil } }), arrowEdge: .top) {
+                    MetricInfoPopover(title: label, message: infoText)
+                }
+            }
             Text(value)
                 .font(.ui(26, weight: .bold))
                 .monospacedDigit()
@@ -286,7 +323,6 @@ struct MomentumView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func quickAccessRow(data: MomentumData, activeSprint: Sprint?, today: String, earnedMilestones: Int) -> some View {
@@ -592,6 +628,8 @@ struct HabitMomentumCard: View {
     let footer: AnyView?
     var showHeaderTitle = true
 
+    @State private var infoKey: String?
+
     var body: some View {
         let breaking = t.habit.kind == "break"
         let color = Theme.accent(for: t.habit)
@@ -645,9 +683,30 @@ struct HabitMomentumCard: View {
             }
 
             // Objective 2-metric summary: 30-day hit rate + real cumulative output (or total days)
+            let rateInfo = rate30.scheduled > 0
+                ? "Over the last 30 days, this habit was scheduled \(rate30.scheduled) times and you completed it \(rate30.done) times (\(rate30.pct ?? 0)%). Rest days and unlogged today are excluded."
+                : "Shows how often you completed this habit on scheduled days over the last 30 days."
+            let bankedTitle = bankedAll != nil ? "Banked" : (breaking ? "Clean days" : "Days logged")
+            let bankedInfo = bankedAll != nil
+                ? (t.habit.kind == "break" && t.habit.breakMode == "taper"
+                    ? "Your average daily count across all days where you logged a number."
+                    : "Total real output summed across \(totalDays) logged \(totalDays == 1 ? "day" : "days"), using the phase target active on each day (and your 2-minute version on fail-safe days).")
+                : "Total distinct days you’ve successfully logged this habit all time."
+
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(caps("Last 30 days")).font(.ui(9.5, weight: .semibold)).capsTracking(1.0).foregroundStyle(Theme.faint)
+                    HStack(spacing: 4) {
+                        Text(caps("Last 30 days")).font(.ui(9.5, weight: .semibold)).capsTracking(1.0).foregroundStyle(Theme.faint)
+                        Spacer(minLength: 0)
+                        Button { infoKey = (infoKey == "rate") ? nil : "rate" } label: {
+                            Image(systemName: "info.circle").font(.ui(11)).foregroundStyle(Theme.faint).frame(width: 22, height: 22).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Explain Last 30 days")
+                        .popover(isPresented: Binding(get: { infoKey == "rate" }, set: { if !$0 { infoKey = nil } }), arrowEdge: .top) {
+                            MetricInfoPopover(title: "Last 30 days", message: rateInfo)
+                        }
+                    }
                     Text(rate30.pct.map { "\($0)%" } ?? "—")
                         .font(.ui(20, weight: .bold)).monospacedDigit().foregroundStyle(Theme.ink)
                     Text(rate30.scheduled > 0 ? "\(rate30.done) of \(rate30.scheduled) scheduled" : "No scheduled days")
@@ -658,8 +717,19 @@ struct HabitMomentumCard: View {
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(caps(bankedAll != nil ? "Banked" : (breaking ? "Clean days" : "Days logged")))
-                        .font(.ui(9.5, weight: .semibold)).capsTracking(1.0).foregroundStyle(Theme.faint)
+                    HStack(spacing: 4) {
+                        Text(caps(bankedTitle))
+                            .font(.ui(9.5, weight: .semibold)).capsTracking(1.0).foregroundStyle(Theme.faint)
+                        Spacer(minLength: 0)
+                        Button { infoKey = (infoKey == "banked") ? nil : "banked" } label: {
+                            Image(systemName: "info.circle").font(.ui(11)).foregroundStyle(Theme.faint).frame(width: 22, height: 22).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Explain \(bankedTitle)")
+                        .popover(isPresented: Binding(get: { infoKey == "banked" }, set: { if !$0 { infoKey = nil } }), arrowEdge: .top) {
+                            MetricInfoPopover(title: bankedTitle, message: bankedInfo)
+                        }
+                    }
                     Text(bankedAll ?? "\(totalDays)")
                         .font(.ui(20, weight: .bold)).monospacedDigit().foregroundStyle(color)
                         .lineLimit(1).minimumScaleFactor(0.75)
@@ -794,5 +864,26 @@ struct CheckInHistoryView: View {
                 }
             }
         }
+    }
+}
+
+private struct MetricInfoPopover: View {
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.ui(13, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+            Text(message)
+                .font(.ui(13))
+                .foregroundStyle(Theme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(width: 260, alignment: .leading)
+        .background(Theme.card)
+        .presentationCompactAdaptation(.popover)
     }
 }
