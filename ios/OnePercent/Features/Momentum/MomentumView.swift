@@ -328,7 +328,6 @@ struct MomentumView: View {
     @ViewBuilder private func quickAccessRow(data: MomentumData, activeSprint: Sprint?, today: String, earnedMilestones: Int) -> some View {
         let latestCheckIn = checkIns.first { $0.status != "skipped" } ?? checkIns.first
         let pastSprints = sprints.filter { $0.status != "active" }.count
-        let multiplier = Compound.progressSeries(data.curveHabits).actual.last?.value ?? 1
         let sprintDetail: String = {
             if let active = activeSprint {
                 let p = Sprints.progress(for: active, habits: habits, today: today, tz: tz)
@@ -341,7 +340,7 @@ struct MomentumView: View {
             quickLinkChip(
                 icon: "chart.line.uptrend.xyaxis",
                 title: "Trajectory",
-                detail: "\(Compound.format(multiplier)) · compound",
+                detail: "1-year forecast",
                 tint: Theme.accent
             ) { deepDive = .curve }
 
@@ -397,24 +396,7 @@ struct MomentumView: View {
     @ViewBuilder private func deepDiveView(_ kind: DeepDive) -> some View {
         switch kind {
         case .curve:
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if let data {
-                            CompoundCurveCard(data: data)
-                        }
-                    }
-                    .padding(16)
-                    .padding(.bottom, 24)
-                }
-                .background(Theme.bg)
-                .navigationTitle("Trajectory")
-                .inlineTitle()
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { deepDive = nil } }
-                }
-            }
-            .presentationDragIndicator(.visible)
+            TrajectorySheet(habits: habits, data: data, now: now, tz: tz)
         case .sprints:
             SprintsSheet(sprints: sprints, habits: habits, today: LocalDate.of(now, tz: tz), tz: tz)
         case .milestones:
@@ -885,5 +867,249 @@ private struct MetricInfoPopover: View {
         .frame(width: 260, alignment: .leading)
         .background(Theme.card)
         .presentationCompactAdaptation(.popover)
+    }
+}
+
+// MARK: - Trajectory Sheet (12-Month Real-World Forecast + Milestone ETAs + Compound Curve)
+
+private struct TrajectorySheet: View {
+    let habits: [Habit]
+    let data: MomentumData?
+    let now: Date
+    let tz: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var pace: ForecastPace = .current
+    @State private var infoKey: String?
+
+    var body: some View {
+        let forecast = TrajectoryForecast.build(habits: habits, now: now, tz: tz, pace: pace)
+
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // 1. Interactive pace selector
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionHeader(
+                            "Simulate your pace",
+                            infoId: "pace",
+                            infoTitle: "Pace simulator",
+                            infoText: "Compare where your last 30 days of actual consistency take you over the next year versus showing up 1 extra day a week or hitting every scheduled day."
+                        )
+                        Picker("Pace", selection: $pace.animation(.easeInOut(duration: 0.18))) {
+                            ForEach(ForecastPace.allCases) { p in
+                                Text(p.label).tag(p)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
+
+                    // 2. 12 months from now — real cumulative output
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionHeader(
+                            "12 months from now",
+                            infoId: "year",
+                            infoTitle: "12-month forecast",
+                            infoText: "Multiplies your projected days per week by 52 weeks and by each habit’s current phase target (e.g. 10 minutes or 10 pages). Book estimates use ~250 pages per book."
+                        )
+
+                        if forecast.habits.isEmpty {
+                            Text("Add an active habit to see your 12-month forecast.")
+                                .font(.ui(13.5))
+                                .foregroundStyle(Theme.faint)
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .card()
+                        } else {
+                            let allZero = pace == .current && forecast.habits.allSatisfy { $0.projectedYearSessions == 0 }
+                            if allZero {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("No completed days in the last 30 days yet.")
+                                        .font(.serif(16))
+                                        .foregroundStyle(Theme.ink)
+                                    Text("Switch to ‘+1 day / wk’ or ‘Every due day’ above to preview what showing up adds up to over a year.")
+                                        .font(.ui(13))
+                                        .foregroundStyle(Theme.ink2)
+                                }
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .card()
+                            } else {
+                                VStack(spacing: 10) {
+                                    ForEach(forecast.habits) { row in
+                                        forecastRowCard(row)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Milestone arrival dates
+                    if !forecast.milestoneETAs.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            sectionHeader(
+                                "When your next milestones land",
+                                infoId: "eta",
+                                infoTitle: "Projected milestone dates",
+                                infoText: "Estimates the calendar date you’ll reach each habit’s next vote milestone (10, 25, 50, 100…) at the selected pace, and how much sooner it arrives if you add one day a week."
+                            )
+                            VStack(spacing: 8) {
+                                ForEach(forecast.milestoneETAs) { eta in
+                                    milestoneETACard(eta)
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Classic compound curve (quietly below for visualising compounding)
+                    if let data {
+                        VStack(alignment: .leading, spacing: 10) {
+                            sectionHeader(
+                                "Compounding view",
+                                infoId: "curve",
+                                infoTitle: "1.01× Compound curve",
+                                infoText: "A visual metaphor from Atomic Habits: each full scheduled day multiplies your curve by 1.01 (a full year of showing up is 1.01^365 = 37.8×). Misses never drop the line; it simply pauses."
+                            )
+                            CompoundCurveCard(data: data)
+                        }
+                    }
+                }
+                .padding(16)
+                .padding(.bottom, 28)
+            }
+            .background(Theme.bg)
+            .navigationTitle("Trajectory")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    private func sectionHeader(_ title: String, infoId: String, infoTitle: String, infoText: String) -> some View {
+        HStack(spacing: 6) {
+            Eyebrow(title, color: Theme.ink2)
+            Button {
+                infoKey = (infoKey == infoId) ? nil : infoId
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.ui(12))
+                    .foregroundStyle(Theme.faint)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Explain \(title)")
+            .popover(isPresented: Binding(get: { infoKey == infoId }, set: { if !$0 { infoKey = nil } }), arrowEdge: .top) {
+                MetricInfoPopover(title: infoTitle, message: infoText)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func forecastRowCard(_ row: HabitForecastRow) -> some View {
+        let color = Theme.accent(for: row.habit)
+        let paceText = formatPace(row.projectedDaysPerWeek)
+        return HStack(alignment: .center, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(color)
+                .frame(width: 3.5, height: 34)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(.serif(16))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text("\(paceText) · \(row.projectedYearSessions) \(row.projectedYearSessions == 1 ? "session" : "sessions")/yr")
+                    .font(.ui(11.5))
+                    .foregroundStyle(Theme.faint)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(row.headlineOutput)
+                    .font(.ui(15, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink)
+                    .multilineTextAlignment(.trailing)
+                    .contentTransition(.numericText())
+                if let upside = row.upsideText {
+                    Text("\(upside) more")
+                        .font(.ui(11, weight: .semibold))
+                        .foregroundStyle(Theme.green)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .card()
+    }
+
+    private func milestoneETACard(_ eta: MilestoneETARow) -> some View {
+        let color = Theme.accent(for: eta.habit)
+        return HStack(alignment: .center, spacing: 10) {
+            Image(systemName: eta.icon)
+                .font(.ui(14, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: 32, height: 32)
+                .background(color.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(eta.milestoneCount) votes · \(eta.title)")
+                    .font(.serif(15))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text("\(eta.remainingVotes) \(eta.remainingVotes == 1 ? "vote" : "votes") to go · \(eta.milestoneNote)")
+                    .font(.ui(11.5))
+                    .foregroundStyle(Theme.faint)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 2) {
+                if let date = eta.etaDate, let days = eta.daysFromNow {
+                    Text(days > 300 ? DateText.monthYear(date) : DateText.shortMonthDay(date))
+                        .font(.ui(13.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    if let sooner = eta.daysSooner {
+                        Text(formatSooner(sooner))
+                            .font(.ui(11, weight: .semibold))
+                            .foregroundStyle(Theme.green)
+                    } else {
+                        Text(formatInDays(days))
+                            .font(.ui(11))
+                            .foregroundStyle(Theme.faint)
+                    }
+                } else {
+                    Text("Log to estimate")
+                        .font(.ui(11.5))
+                        .foregroundStyle(Theme.faint)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .card()
+    }
+
+    private func formatPace(_ perWeek: Double) -> String {
+        let rounded = (perWeek * 10).rounded() / 10
+        let num = rounded.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(rounded))" : String(format: "%.1f", rounded)
+        return "\(num)d / wk"
+    }
+
+    private func formatInDays(_ days: Int) -> String {
+        if days < 14 { return "in \(days)d" }
+        if days < 70 { return "in \(Int((Double(days) / 7.0).rounded())) wks" }
+        return "in \(Int((Double(days) / 30.0).rounded())) mos"
+    }
+
+    private func formatSooner(_ days: Int) -> String {
+        if days >= 14 {
+            let wks = Int((Double(days) / 7.0).rounded())
+            return "\(wks) \(wks == 1 ? "wk" : "wks") sooner"
+        }
+        return "\(days)d sooner"
     }
 }

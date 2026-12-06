@@ -573,3 +573,186 @@ enum HabitOutput {
         return format(best.sum, kind: best.kind)
     }
 }
+
+// MARK: - Real-World 12-Month Trajectory & Milestone ETAs
+
+enum ForecastPace: String, CaseIterable, Identifiable {
+    case current = "current"
+    case plusOne = "plus_one"
+    case ideal = "ideal"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .current: "Current pace"
+        case .plusOne: "+1 day / wk"
+        case .ideal: "Every due day"
+        }
+    }
+}
+
+struct HabitForecastRow: Identifiable {
+    let habit: Habit
+    let title: String
+    let breaking: Bool
+    let scheduledPerWeek: Double
+    let currentDaysPerWeek: Double
+    let projectedDaysPerWeek: Double
+    let projectedYearSessions: Int
+    /// Real-world 12-month output (e.g. "43h", "2,600 pages (~10 books)", "390 km", or "260 days").
+    let headlineOutput: String
+    /// Tangible extra output vs. current pace (e.g. "+17h", "+52 days"), nil on `.current` or when 0.
+    let upsideText: String?
+
+    var id: String { habit.uid }
+}
+
+struct MilestoneETARow: Identifiable {
+    let habit: Habit
+    let title: String
+    let milestoneCount: Int
+    let milestoneNote: String
+    let icon: String
+    let remainingVotes: Int
+    /// Projected local "YYYY-MM-DD" arrival date (nil if projected pace is 0).
+    let etaDate: String?
+    /// Days until arrival at the selected pace.
+    let daysFromNow: Int?
+    /// How many calendar days sooner this arrives compared to `.current` pace (when > 0).
+    let daysSooner: Int?
+
+    var id: String { "\(habit.uid)-\(milestoneCount)" }
+}
+
+struct TrajectoryForecast {
+    let pace: ForecastPace
+    let habits: [HabitForecastRow]
+    let milestoneETAs: [MilestoneETARow]
+
+    static func build(habits all: [Habit], now: Date, tz: String, pace: ForecastPace) -> TrajectoryForecast {
+        let active = all.filter { $0.archivedAt == nil && $0.pausedAt == nil }
+            .sorted { $0.createdAt < $1.createdAt }
+        let today = LocalDate.of(now, tz: tz)
+        let d30From = LocalDate.shift(today, by: -29)
+
+        var rows: [HabitForecastRow] = []
+        var etas: [MilestoneETARow] = []
+
+        for h in active {
+            let title = h.action?.trimmed.nonEmpty.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                ?? TodayState.shortName(h.title)
+            let breaking = h.kind == "break"
+            let sched = Schedule(h)
+            let scheduledPerWeek: Double = {
+                switch sched {
+                case .weekly(let q): return Double(max(1, q))
+                case .days(let d): return Double(max(1, d.count))
+                }
+            }()
+
+            let bounds = ScheduleBounds(h, tz: tz)
+            let logs = h.logs ?? []
+            let hits = Set(logs.filter(\.isSuccess).map(\.date))
+            let loggedToday = logs.contains { $0.date == today }
+            let recent = ScheduleResolver.resolveRange(sched, from: d30From, to: today, hitDates: hits, bounds: bounds)
+
+            var done30 = 0, sched30 = 0
+            for rd in recent where rd.scheduled {
+                if rd.date == today && !loggedToday { continue }
+                sched30 += 1
+                if hits.contains(rd.date) { done30 += 1 }
+            }
+
+            let currentRate = sched30 > 0 ? min(1.0, Double(done30) / Double(sched30)) : 0
+            let currentPerWeek = currentRate * scheduledPerWeek
+            let projectedPerWeek: Double = {
+                switch pace {
+                case .current: return currentPerWeek
+                case .plusOne: return min(scheduledPerWeek, currentPerWeek + 1.0)
+                case .ideal: return scheduledPerWeek
+                }
+            }()
+
+            let currentSessions = Int((currentPerWeek * 52.0).rounded())
+            let projectedSessions = Int((projectedPerWeek * 52.0).rounded())
+            let extraSessions = max(0, projectedSessions - currentSessions)
+
+            let targetText = h.activePhase?.targetText ?? h.sortedPhases.last?.targetText ?? ""
+            let parsed = (breaking && h.breakMode == "taper") ? nil : HabitOutput.parse(targetText)
+
+            let headline = formatYearOutput(sessions: projectedSessions, parsed: parsed, breaking: breaking)
+            let upside: String? = {
+                guard pace != .current, extraSessions > 0 else { return nil }
+                if let p = parsed {
+                    let delta = Double(extraSessions) * p.value
+                    return "+\(HabitOutput.format(delta, kind: p.kind))"
+                }
+                return "+\(extraSessions) \(extraSessions == 1 ? "day" : "days")"
+            }()
+
+            rows.append(HabitForecastRow(
+                habit: h,
+                title: title,
+                breaking: breaking,
+                scheduledPerWeek: scheduledPerWeek,
+                currentDaysPerWeek: currentPerWeek,
+                projectedDaysPerWeek: projectedPerWeek,
+                projectedYearSessions: projectedSessions,
+                headlineOutput: headline,
+                upsideText: upside
+            ))
+
+            if let next = Milestones.forHabit(h).next {
+                let projDays: Int? = projectedPerWeek > 0.05
+                    ? max(1, Int(ceil(Double(next.remaining) / (projectedPerWeek / 7.0))))
+                    : nil
+                let curDays: Int? = currentPerWeek > 0.05
+                    ? max(1, Int(ceil(Double(next.remaining) / (currentPerWeek / 7.0))))
+                    : nil
+                let sooner: Int? = {
+                    guard pace != .current, let p = projDays, let c = curDays, c - p >= 2 else { return nil }
+                    return c - p
+                }()
+                etas.append(MilestoneETARow(
+                    habit: h,
+                    title: title,
+                    milestoneCount: next.count,
+                    milestoneNote: next.note,
+                    icon: next.icon,
+                    remainingVotes: next.remaining,
+                    etaDate: projDays.map { LocalDate.shift(today, by: $0) },
+                    daysFromNow: projDays,
+                    daysSooner: sooner
+                ))
+            }
+        }
+
+        // Sort milestone ETAs soonest-arriving first (with paused/0-pace at the end).
+        etas.sort { a, b in
+            switch (a.daysFromNow, b.daysFromNow) {
+            case let (da?, db?): return da < db
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.remainingVotes < b.remainingVotes
+            }
+        }
+
+        return TrajectoryForecast(pace: pace, habits: rows, milestoneETAs: etas)
+    }
+
+    private static func formatYearOutput(sessions: Int, parsed: HabitOutput.ParsedAmount?, breaking: Bool) -> String {
+        guard sessions > 0 else { return "0 days" }
+        if let p = parsed {
+            let total = Double(sessions) * p.value
+            let base = HabitOutput.format(total, kind: p.kind)
+            if p.kind == .pages, total >= 250 {
+                let books = Int((total / 250.0).rounded())
+                return "\(base) (~\(books) \(books == 1 ? "book" : "books"))"
+            }
+            return base
+        }
+        let unit = breaking ? (sessions == 1 ? "clean day" : "clean days") : (sessions == 1 ? "day" : "days")
+        return "\(sessions) \(unit)"
+    }
+}

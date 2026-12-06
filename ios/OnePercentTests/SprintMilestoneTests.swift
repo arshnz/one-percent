@@ -226,5 +226,27 @@ import Testing
         #expect(summary.last30Done == 9)
         #expect(summary.last30Scheduled == 29) // 30 days minus unlogged today
         #expect(summary.last30Pct == 31)
+
+        // TrajectoryForecast: reading 10 pages/day at ~50% pace vs +1 day/wk shows books and pulls milestone ETA forward.
+        let read = makeHabit("a reader", action: "read", created: created)
+        let rp = Phase(phaseNumber: 1, targetText: "10 pages")
+        ctx.insert(rp); rp.habit = read
+        // 15 of last 29 days logged (~3.62 days/wk -> ~188 sessions/yr -> 1,880 pages (~8 books))
+        for i in 1...15 {
+            let l = HabitLog(date: LocalDate.shift(today, by: -i), status: "target")
+            ctx.insert(l); l.habit = read; l.phase = rp
+        }
+        try ctx.save()
+
+        let fCur = TrajectoryForecast.build(habits: [read], now: now, tz: tz, pace: .current)
+        let fPlus = TrajectoryForecast.build(habits: [read], now: now, tz: tz, pace: .plusOne)
+        #expect(fCur.habits.count == 1)
+        #expect(fCur.habits[0].headlineOutput.contains("pages"))
+        #expect(fCur.habits[0].headlineOutput.contains("books"))
+        #expect(fCur.habits[0].upsideText == nil)
+        #expect(fPlus.habits[0].projectedYearSessions > fCur.habits[0].projectedYearSessions)
+        #expect(fPlus.habits[0].upsideText != nil)
+        #expect(fPlus.milestoneETAs.first?.milestoneCount == 25)
+        #expect((fPlus.milestoneETAs.first?.daysSooner ?? 0) > 0)
     }
 }
