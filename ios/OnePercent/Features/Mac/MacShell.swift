@@ -180,8 +180,7 @@ struct MacMainView: View {
             MomentumView(
                 onEditHabit: { router.architect = ArchitectSeed(habit: $0) },
                 onAddHabit: { router.architect = ArchitectSeed() },
-                habitFooter: HabitFooterSlot.factory,
-                measuredExtra: AnyView(WearableSeriesView())
+                habitFooter: HabitFooterSlot.factory
             )
             .macColumn(1120)
             .navigationTitle("Momentum").navigationSubtitle("Who you’re becoming")
@@ -651,7 +650,7 @@ struct MacHabitDetail: View {
                     } label: { Label("Paused", systemImage: "pause.circle") }
                 }
                 if let trajectory {
-                    HabitMomentumCard(t: trajectory, onEdit: { router.architect = ArchitectSeed(habit: $0) },
+                    HabitMomentumCard(t: trajectory, today: payload.date, onEdit: { router.architect = ArchitectSeed(habit: $0) },
                                       footer: HabitFooterSlot.factory?(habit))
                 }
             }

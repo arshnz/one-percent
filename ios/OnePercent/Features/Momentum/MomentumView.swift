@@ -1,16 +1,16 @@
 import SwiftUI
 import SwiftData
-import Charts
 
-// Momentum — simple stats and habit heatmaps on the surface; deep dives
-// (habit detail, compound curve, AI insights, check-in history) one tap away.
+// Momentum — objective, real-impact progress:
+// - This week & plain 30-day consistency (no opaque decay math, no vanity multipliers)
+// - Active Sprint, Sprints & Quiet Milestones
+// - Colored habit heatmaps with real cumulative output banked (hours, pages, km)
+// - Hall of Fame & per-habit deep dives (obstacles, phases, milestones, body effect)
 struct MomentumView: View {
     var onEditHabit: ((Habit) -> Void)?
     var onAddHabit: (() -> Void)?
     /// Extra content per habit (the habit-effect card arrives with Body).
     var habitFooter: ((Habit) -> AnyView)?
-    /// Rendered inside the Compound Curve / Measured deep dive (used on Mac).
-    var measuredExtra: AnyView?
     /// Optional Body view shown as a second segment on iPhone.
     var bodyView: (() -> AnyView)?
 
@@ -55,8 +55,8 @@ struct MomentumView: View {
         var h = Hasher()
         h.combine(now.timeIntervalSince1970 / 60)
         h.combine(tz)
-        for l in logs { h.combine(l.date); h.combine(l.status); h.combine(l.missReasons) }
-        for p in phases { h.combine(p.status) }
+        for l in logs { h.combine(l.date); h.combine(l.status); h.combine(l.quantity); h.combine(l.missReasons) }
+        for p in phases { h.combine(p.status); h.combine(p.targetText) }
         for x in habits { h.combine(x.pausedAt); h.combine(x.archivedAt); h.combine(x.scheduleDays); h.combine(x.scheduleType); h.combine(x.timesPerWeek); h.combine(x.setbackPlans); h.combine(x.accentColor) }
         for c in checkIns { h.combine(c.weekOf); h.combine(c.rating) }
         return h.finalize()
@@ -66,12 +66,14 @@ struct MomentumView: View {
         VStack(spacing: 0) {
             #if os(iOS)
             if bodyView != nil {
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: 12) {
                     Text(section == .habits ? "Momentum" : "Body")
-                        .font(.ui(26, weight: .bold))
+                        .font(.ui(28, weight: .bold))
                         .tracking(-0.5)
                         .foregroundStyle(Theme.ink)
-                    Spacer()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 8)
                     Picker("Momentum section", selection: $section) {
                         Text("Habits").tag(Section.habits)
                         Text("Body").tag(Section.body)
@@ -79,7 +81,6 @@ struct MomentumView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(width: 148)
-                    if section == .habits { moreMenu }
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
@@ -102,11 +103,6 @@ struct MomentumView: View {
                     .background(Theme.bg)
                     .refreshable { now = Date() }
                     .hidePhoneNavBar()
-                    #if os(macOS)
-                    .toolbar {
-                        ToolbarItem(placement: .primaryAction) { moreMenu }
-                    }
-                    #endif
                 }
             }
         }
@@ -123,6 +119,7 @@ struct MomentumView: View {
             if let t = data?.trajectory.first(where: { $0.habit.uid == sel.uid }) {
                 HabitMomentumSheet(
                     t: t,
+                    today: LocalDate.of(now, tz: tz),
                     onEdit: onEditHabit,
                     footer: habitFooter?(t.habit)
                 )
@@ -131,13 +128,14 @@ struct MomentumView: View {
         }
     }
 
-    // MARK: Main Surface (Simple Stats + Heatmaps)
+    // MARK: Main Surface (Real Consistency + Heatmaps)
 
     @ViewBuilder private func content(_ data: MomentumData) -> some View {
         let hasMastered = habits.contains { $0.masteredAt != nil }
         let today = LocalDate.of(now, tz: tz)
         let activeSprint = sprints.first { $0.status == "active" }
         let milestones = Milestones.compute(habits: habits, data: data)
+        let real = RealConsistency.summary(habits: habits, now: now, tz: tz)
 
         if data.habitCount == 0 {
             empty
@@ -158,7 +156,7 @@ struct MomentumView: View {
             }
             HallOfFameSection()
         } else {
-            statStrip(data)
+            consistencyStrip(real)
 
             if let active = activeSprint {
                 let p = Sprints.progress(for: active, habits: habits, today: today, tz: tz)
@@ -176,7 +174,7 @@ struct MomentumView: View {
                 )
             }
 
-            quickAccessRow(activeSprint: activeSprint, today: today, earnedMilestones: milestones.earned.count)
+            quickAccessRow(data: data, activeSprint: activeSprint, today: today, earnedMilestones: milestones.earned.count)
 
             if hasMastered {
                 HallOfFameSection()
@@ -201,7 +199,7 @@ struct MomentumView: View {
                 #if os(macOS)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
                     ForEach(data.trajectory) { t in
-                        CompactHeatmapCard(t: t, rangeDays: rangeDays, rangeLabel: Self.rangeLabel(rangeDays)) {
+                        CompactHeatmapCard(t: t, today: today, rangeDays: rangeDays, rangeLabel: Self.rangeLabel(rangeDays)) {
                             selectedHabitUid = HabitSelection(uid: t.habit.uid)
                         }
                     }
@@ -209,7 +207,7 @@ struct MomentumView: View {
                 #else
                 VStack(spacing: 12) {
                     ForEach(data.trajectory) { t in
-                        CompactHeatmapCard(t: t, rangeDays: rangeDays, rangeLabel: Self.rangeLabel(rangeDays)) {
+                        CompactHeatmapCard(t: t, today: today, rangeDays: rangeDays, rangeLabel: Self.rangeLabel(rangeDays)) {
                             selectedHabitUid = HabitSelection(uid: t.habit.uid)
                         }
                     }
@@ -227,9 +225,74 @@ struct MomentumView: View {
         ranges.first { $0.1 == days }?.0 ?? "\(days)d"
     }
 
-    @ViewBuilder private func quickAccessRow(activeSprint: Sprint?, today: String, earnedMilestones: Int) -> some View {
+    private func consistencyStrip(_ real: RealConsistencySummary) -> some View {
+        let weekComplete = real.weekTarget > 0 && real.weekDone >= real.weekTarget
+        let weekSub: String = {
+            guard real.weekTarget > 0 else { return "Nothing scheduled" }
+            if weekComplete { return "All done this week" }
+            return "\(real.weekRemaining) left before Sun"
+        }()
+
+        let monthValue = real.last30Pct.map { "\($0)%" } ?? "—"
+        let monthSub: (text: String, tint: Color) = {
+            if let delta = real.delta30Pct, delta != 0 {
+                let sign = delta > 0 ? "+\(delta)%" : "\(delta)%"
+                return ("\(sign) vs prior 30d", delta > 0 ? Theme.green : Theme.faint)
+            }
+            if real.last30Scheduled > 0 {
+                return ("\(real.last30Done) of \(real.last30Scheduled) scheduled", Theme.faint)
+            }
+            return ("Building history", Theme.faint)
+        }()
+
+        return HStack(spacing: 10) {
+            metricTile(
+                label: "This week",
+                value: real.weekTarget > 0 ? "\(real.weekDone)/\(real.weekTarget)" : "—",
+                valueTint: weekComplete ? Theme.green : Theme.ink,
+                caption: weekSub,
+                captionTint: weekComplete ? Theme.green : Theme.faint
+            )
+            metricTile(
+                label: "Last 30 days",
+                value: monthValue,
+                valueTint: Theme.ink,
+                caption: monthSub.text,
+                captionTint: monthSub.tint
+            )
+        }
+    }
+
+    private func metricTile(label: String, value: String, valueTint: Color, caption: String, captionTint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(caps(label))
+                .font(.ui(10, weight: .semibold))
+                .capsTracking(1.1)
+                .foregroundStyle(Theme.faint)
+                .lineLimit(1)
+            Text(value)
+                .font(.ui(26, weight: .bold))
+                .monospacedDigit()
+                .tracking(-0.5)
+                .foregroundStyle(valueTint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(caption)
+                .font(.ui(11.5, weight: .medium))
+                .foregroundStyle(captionTint)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func quickAccessRow(data: MomentumData, activeSprint: Sprint?, today: String, earnedMilestones: Int) -> some View {
         let latestCheckIn = checkIns.first { $0.status != "skipped" } ?? checkIns.first
         let pastSprints = sprints.filter { $0.status != "active" }.count
+        let multiplier = Compound.progressSeries(data.curveHabits).actual.last?.value ?? 1
         let sprintDetail: String = {
             if let active = activeSprint {
                 let p = Sprints.progress(for: active, habits: habits, today: today, tz: tz)
@@ -239,6 +302,13 @@ struct MomentumView: View {
         }()
 
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            quickLinkChip(
+                icon: "chart.line.uptrend.xyaxis",
+                title: "Trajectory",
+                detail: "\(Compound.format(multiplier)) · compound",
+                tint: Theme.accent
+            ) { deepDive = .curve }
+
             quickLinkChip(
                 icon: "flag.fill",
                 title: "Sprints",
@@ -288,103 +358,43 @@ struct MomentumView: View {
         .buttonStyle(.plain)
     }
 
-    private func statStrip(_ d: MomentumData) -> some View {
-        let multiplier = Compound.progressSeries(d.curveHabits).actual.last?.value ?? 1
-        return HStack(spacing: 10) {
-            statTile("Showing up", value: "\(d.consistency.rhythm)%")
-            statTile("Votes", value: "\(d.totalVotes)")
-            Button { deepDive = .curve } label: {
-                statTile("Compound", value: Compound.format(multiplier), accent: true, tappable: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Double-tap to open compound curve")
-        }
-    }
-
-    private func statTile(_ label: String, value: String, accent: Bool = false, tappable: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Text(caps(label))
-                    .font(.ui(10, weight: .semibold))
-                    .capsTracking(1.1)
-                    .foregroundStyle(Theme.faint)
-                    .lineLimit(1)
-                if tappable {
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.ui(9, weight: .bold))
-                        .foregroundStyle(Theme.accent.opacity(0.75))
-                }
-            }
-            Text(value)
-                .font(.ui(24, weight: .bold))
-                .monospacedDigit()
-                .tracking(-0.5)
-                .foregroundStyle(accent ? Theme.accent : Theme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .accessibilityElement(children: .combine)
-    }
-
-    private var moreMenu: some View {
-        Menu {
-            Button("Compound curve", systemImage: "chart.line.uptrend.xyaxis") { deepDive = .curve }
-            Button("Sprints", systemImage: "flag.fill") { deepDive = .sprints }
-            Button("Milestones", systemImage: "star.fill") { deepDive = .milestones }
-            if !checkIns.isEmpty {
-                Button("Check-in history", systemImage: "calendar.badge.checkmark") { deepDive = .checkIns }
-            }
-        } label: {
-            #if os(iOS)
-            Image(systemName: "ellipsis")
-                .font(.ui(15, weight: .semibold))
-                .foregroundStyle(Theme.ink2)
-                .frame(width: 36, height: 36)
-                .background(Theme.card, in: Circle())
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 3)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            #else
-            Label("More", systemImage: "ellipsis.circle")
-            #endif
-        }
-        .accessibilityLabel("More Momentum views")
-    }
-
     @ViewBuilder private func deepDiveView(_ kind: DeepDive) -> some View {
         switch kind {
-        case .sprints:
-            SprintsSheet(sprints: sprints, habits: habits, today: LocalDate.of(now, tz: tz), tz: tz)
-        case .milestones:
-            let m = data.map { Milestones.compute(habits: habits, data: $0) } ?? (earned: [], nextUp: [])
-            MilestonesSheet(earned: m.earned, nextUp: m.nextUp, habits: habits)
-        case .curve, .checkIns:
+        case .curve:
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         if let data {
-                            switch kind {
-                            case .curve:
-                                CompoundCurveCard(data: data)
-                                detailStats(data)
-                                MeasuredSeriesView(data: data, extra: bodyView == nil ? measuredExtra : nil)
-                            case .checkIns:
-                                CheckInHistoryView(checkIns: Array(checkIns.prefix(20)))
-                            case .sprints, .milestones:
-                                EmptyView()
-                            }
+                            CompoundCurveCard(data: data)
                         }
                     }
                     .padding(16)
                     .padding(.bottom, 24)
                 }
                 .background(Theme.bg)
-                .navigationTitle(kind == .curve ? "Compound curve" : "Check-in history")
+                .navigationTitle("Trajectory")
+                .inlineTitle()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { deepDive = nil } }
+                }
+            }
+            .presentationDragIndicator(.visible)
+        case .sprints:
+            SprintsSheet(sprints: sprints, habits: habits, today: LocalDate.of(now, tz: tz), tz: tz)
+        case .milestones:
+            let m = data.map { Milestones.compute(habits: habits, data: $0) } ?? (earned: [], nextUp: [])
+            MilestonesSheet(earned: m.earned, nextUp: m.nextUp, habits: habits)
+        case .checkIns:
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        CheckInHistoryView(checkIns: Array(checkIns.prefix(20)))
+                    }
+                    .padding(16)
+                    .padding(.bottom, 24)
+                }
+                .background(Theme.bg)
+                .navigationTitle("Check-in history")
                 .inlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { deepDive = nil } }
@@ -394,33 +404,10 @@ struct MomentumView: View {
         }
     }
 
-    private func detailStats(_ d: MomentumData) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            smallStat("Same time of day", icon: "clock", value: d.consistency.anchoring.map { "\($0)%" } ?? "—",
-                      hint: d.consistency.anchoring == nil ? "building…" : "steady rhythm")
-            smallStat("Bounce-backs", icon: "shield", value: "\(d.totalRecoveries)", hint: "never missed twice")
-            smallStat("Total votes", icon: "checkmark.circle", value: "\(d.totalVotes)",
-                      hint: "across \(d.habitCount) \(d.habitCount == 1 ? "habit" : "habits")")
-            smallStat("Top obstacle", icon: "cloud.rain", value: d.topObstacle.map { "\($0.reason) ×\($0.count)" } ?? "—",
-                      hint: d.topObstacle == nil ? "none recorded" : "last 30 days")
-        }
-    }
-
-    private func smallStat(_ label: String, icon: String, value: String, hint: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label(caps(label), systemImage: icon).font(.ui(10, weight: .medium)).foregroundStyle(Theme.faint)
-            Text(value).font(.ui(18, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
-            Text(hint).font(.ui(11.5)).foregroundStyle(Theme.faint)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-    }
-
     private var empty: some View {
         VStack(spacing: 8) {
-            Text("No votes cast yet").font(.serif(18)).foregroundStyle(Theme.ink)
-            Text("Create a habit and cast your first vote — your heatmaps start filling in from day one.")
+            Text("No habits logged yet").font(.serif(18)).foregroundStyle(Theme.ink)
+            Text("Create a habit and log your first day — your heatmaps and banked progress start filling in from day one.")
                 .font(.ui(14)).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
             if let onAddHabit {
                 Button("New habit", action: onAddHabit).buttonStyle(PrimaryButtonStyle()).padding(.top, 12)
@@ -436,15 +423,16 @@ struct MomentumView: View {
 
 private struct CompactHeatmapCard: View {
     let t: MomentumData.HabitTrajectory
+    let today: String
     let rangeDays: Int
     let rangeLabel: String
     let onTap: () -> Void
 
-    private var totalVotes: Int { t.contributions.filter { $0.count > 0 }.count }
-    private var rangeVotes: Int {
-        let slice = rangeDays >= t.contributions.count ? t.contributions : Array(t.contributions.suffix(rangeDays))
-        return slice.filter { $0.count > 0 }.count
+    private var rangeCells: [MomentumData.Cell] {
+        rangeDays >= t.contributions.count ? t.contributions : Array(t.contributions.suffix(rangeDays))
     }
+
+    private var rangeFrom: String? { rangeCells.first?.date }
 
     private var primaryTitle: String {
         if let a = t.habit.action?.trimmed.nonEmpty {
@@ -462,6 +450,11 @@ private struct CompactHeatmapCard: View {
     var body: some View {
         let color = Theme.accent(for: t.habit)
         let activePhase = t.phases.first { $0.status == "ready" } ?? t.phases.first { $0.status == "active" } ?? t.phases.last
+        let rate = RealConsistency.rangeRate(cells: rangeCells, today: today)
+        let banked = HabitOutput.summary(for: t.habit, from: rangeFrom, to: today)
+        let breaking = t.habit.kind == "break"
+        let ms = Milestones.forHabit(t.habit)
+
         VStack(alignment: .leading, spacing: 10) {
             Button(action: onTap) {
                 HStack(alignment: .center, spacing: 8) {
@@ -482,7 +475,7 @@ private struct CompactHeatmapCard: View {
                         }
                     }
                     Spacer(minLength: 6)
-                    Text(t.paused ? "Paused" : "\(t.consistency.rhythm)%")
+                    Text(t.paused ? "Paused" : (rate.pct.map { "\($0)%" } ?? "—"))
                         .font(.ui(12, weight: .semibold))
                         .monospacedDigit()
                         .padding(.horizontal, 8).padding(.vertical, 3)
@@ -501,21 +494,17 @@ private struct CompactHeatmapCard: View {
 
             ContributionGridView(cells: t.contributions, externalRangeDays: rangeDays, accent: color)
 
-            let ms = Milestones.forHabit(t.habit)
             HStack(spacing: 6) {
-                if rangeVotes == totalVotes {
-                    Text("\(totalVotes) \(totalVotes == 1 ? "vote" : "votes")")
-                } else {
-                    Text("\(rangeVotes) in \(rangeLabel)")
+                if let banked {
+                    Text(banked)
+                        .foregroundStyle(Theme.ink2)
+                        .fontWeight(.semibold)
                     Text("·")
-                    Text("\(totalVotes) total")
                 }
-                if let p = activePhase {
-                    Text("·")
-                    Text("Phase \(p.phaseNumber)")
-                    if p.status == "ready" {
-                        Text("· Check ready").foregroundStyle(Theme.accent).fontWeight(.semibold)
-                    }
+                let dayWord = breaking ? (rate.done == 1 ? "clean day" : "clean days") : (rate.done == 1 ? "day" : "days")
+                Text("\(rate.done) \(dayWord) in \(rangeLabel)")
+                if let p = activePhase, p.status == "ready" {
+                    Text("· Check ready").foregroundStyle(Theme.accent).fontWeight(.semibold)
                 }
                 if let next = ms.next {
                     Spacer(minLength: 4)
@@ -542,6 +531,7 @@ private struct CompactHeatmapCard: View {
 
 private struct HabitMomentumSheet: View {
     let t: MomentumData.HabitTrajectory
+    let today: String
     let onEdit: ((Habit) -> Void)?
     let footer: AnyView?
 
@@ -559,6 +549,7 @@ private struct HabitMomentumSheet: View {
             ScrollView {
                 HabitMomentumCard(
                     t: t,
+                    today: today,
                     onEdit: onEdit.map { edit in
                         { h in
                             dismiss()
@@ -596,6 +587,7 @@ private struct HabitMomentumSheet: View {
 
 struct HabitMomentumCard: View {
     let t: MomentumData.HabitTrajectory
+    var today: String = LocalDate.today(tz: TimeZone.current.identifier)
     let onEdit: ((Habit) -> Void)?
     let footer: AnyView?
     var showHeaderTitle = true
@@ -603,7 +595,12 @@ struct HabitMomentumCard: View {
     var body: some View {
         let breaking = t.habit.kind == "break"
         let color = Theme.accent(for: t.habit)
-        VStack(alignment: .leading, spacing: 12) {
+        let last30 = Array(t.contributions.suffix(30))
+        let rate30 = RealConsistency.rangeRate(cells: last30, today: today)
+        let totalDays = Set((t.habit.logs ?? []).filter(\.isSuccess).map(\.date)).count
+        let bankedAll = HabitOutput.summary(for: t.habit)
+
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 if showHeaderTitle {
                     Button { onEdit?(t.habit) } label: {
@@ -638,13 +635,42 @@ struct HabitMomentumCard: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Text(t.paused ? "Paused" : "Showing up \(t.consistency.rhythm)%")
-                    .font(.ui(12))
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .foregroundStyle(t.paused ? Theme.pausedInk : Theme.ink2)
-                    .background(t.paused ? Theme.pausedBg : Theme.panel, in: Capsule())
+                if t.paused {
+                    Text("Paused")
+                        .font(.ui(12, weight: .semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .foregroundStyle(Theme.pausedInk)
+                        .background(Theme.pausedBg, in: Capsule())
+                }
             }
-            Sparkline(habit: t.curveHabit, color: color)
+
+            // Objective 2-metric summary: 30-day hit rate + real cumulative output (or total days)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(caps("Last 30 days")).font(.ui(9.5, weight: .semibold)).capsTracking(1.0).foregroundStyle(Theme.faint)
+                    Text(rate30.pct.map { "\($0)%" } ?? "—")
+                        .font(.ui(20, weight: .bold)).monospacedDigit().foregroundStyle(Theme.ink)
+                    Text(rate30.scheduled > 0 ? "\(rate30.done) of \(rate30.scheduled) scheduled" : "No scheduled days")
+                        .font(.ui(11)).foregroundStyle(Theme.faint)
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(caps(bankedAll != nil ? "Banked" : (breaking ? "Clean days" : "Days logged")))
+                        .font(.ui(9.5, weight: .semibold)).capsTracking(1.0).foregroundStyle(Theme.faint)
+                    Text(bankedAll ?? "\(totalDays)")
+                        .font(.ui(20, weight: .bold)).monospacedDigit().foregroundStyle(color)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                    Text(bankedAll != nil ? "across \(totalDays) \(totalDays == 1 ? "day" : "days")" : "all time")
+                        .font(.ui(11)).foregroundStyle(Theme.faint)
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+            }
+
             ContributionGridView(cells: t.contributions, accent: color)
             obstacles
             phaseLadder
@@ -729,130 +755,6 @@ struct HabitMomentumCard: View {
         case "locked": Theme.faint
         default: Theme.ink
         }
-    }
-}
-
-/// One habit's own compound curve — the shape and the number are the point.
-struct Sparkline: View {
-    let habit: Compound.CurveHabit
-    let color: Color
-
-    var body: some View {
-        let actual = Compound.progressSeries([habit]).actual
-        if actual.count >= 2 {
-            HStack(spacing: 8) {
-                Chart(Array(actual.enumerated()), id: \.offset) { i, p in
-                    LineMark(x: .value("d", i), y: .value("v", p.value))
-                        .foregroundStyle(color)
-                        .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
-                }
-                .chartXAxis(.hidden).chartYAxis(.hidden)
-                .chartYScale(domain: (actual.map(\.value).min()!)...(max(actual.map(\.value).max()!, actual.map(\.value).min()! + 0.0001)))
-                .frame(height: 22)
-                .accessibilityHidden(true)
-                Text(Compound.format(actual.last!.value)).font(.ui(14, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.ink)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Habit multiplier \(Compound.format(actual.last!.value))")
-        }
-    }
-}
-
-struct MeasuredSeriesView: View {
-    let data: MomentumData
-    let extra: AnyView?
-
-    private struct AutoLine: Identifiable {
-        let habit: Habit
-        let points: [MomentumData.AutomaticityPoint]
-        var id: String { habit.uid }
-    }
-
-    private var lines: [AutoLine] {
-        let byUid = Dictionary(uniqueKeysWithValues: data.trajectory.map { ($0.habit.uid, $0.habit) })
-        let grouped = Dictionary(grouping: data.automaticity, by: \.habitUid)
-        return grouped.compactMap { uid, pts in byUid[uid].map { AutoLine(habit: $0, points: pts) } }
-            .filter { $0.points.count >= 2 }
-            .sorted { $0.habit.createdAt < $1.habit.createdAt }
-    }
-
-    var body: some View {
-        let lines = lines
-        let ratings = data.weeklyRatings
-        if !lines.isEmpty || ratings.count >= 3 || extra != nil {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Eyebrow("What you’ve measured", color: Theme.ink2)
-                    Text("Not the curve above — these are the raw numbers, drawn straight, nothing modelled.").font(.ui(12)).foregroundStyle(Theme.faint)
-                }
-                if !lines.isEmpty { automaticity(lines) }
-                if ratings.count >= 3 { weekly(ratings) }
-                if let extra { extra }
-            }
-        }
-    }
-
-    private func automaticity(_ lines: [AutoLine]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("How automatic it feels").font(.ui(14, weight: .medium)).foregroundStyle(Theme.ink)
-            Text("Your SRBAI score each time a phase came up for a check. \(String(format: "%.1f", Automaticity.passThreshold)) graduates it.")
-                .font(.ui(12)).foregroundStyle(Theme.faint)
-            Chart {
-                RuleMark(y: .value("Pass", Automaticity.passThreshold))
-                    .foregroundStyle(Theme.green.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .annotation(position: .top, alignment: .trailing) { Text("pass").font(.ui(8)).foregroundStyle(Theme.green) }
-                ForEach(lines) { l in
-                    ForEach(l.points, id: \.createdAt) { p in
-                        LineMark(x: .value("When", p.createdAt), y: .value("SRBAI", p.mean), series: .value("Habit", l.habit.uid))
-                            .foregroundStyle(Theme.accent(for: l.habit))
-                        PointMark(x: .value("When", p.createdAt), y: .value("SRBAI", p.mean))
-                            .foregroundStyle(p.passed ? Theme.accent(for: l.habit) : Theme.card)
-                            .symbol { Circle().stroke(Theme.accent(for: l.habit), lineWidth: 1.5).background(Circle().fill(p.passed ? Theme.accent(for: l.habit) : Theme.card)).frame(width: 7) }
-                    }
-                }
-            }
-            .chartYScale(domain: 1...5)
-            .chartYAxis { AxisMarks(values: [1, 3, 5]) }
-            .frame(height: 130)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Automaticity scores across \(lines.count) \(lines.count == 1 ? "habit" : "habits")")
-        }
-        .padding(16)
-        .card()
-    }
-
-    private func weekly(_ ratings: [(weekOf: String, rating: Int)]) -> some View {
-        let byWeek = Dictionary(ratings.map { ($0.weekOf, $0.rating) }, uniquingKeysWith: { a, _ in a })
-        var slots: [(String, Int?)] = []
-        var cursor = ratings.first!.weekOf
-        while cursor <= ratings.last!.weekOf && slots.count < 200 {
-            slots.append((cursor, byWeek[cursor]))
-            cursor = LocalDate.shift(cursor, by: 7)
-        }
-        let avg = Double(ratings.map(\.rating).reduce(0, +)) / Double(ratings.count)
-        let skipped = slots.count - ratings.count
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("How the week felt").font(.ui(14, weight: .medium)).foregroundStyle(Theme.ink)
-            Text("Your own 1–10 rating at each weekly check-in. Averaging \(String(format: "%.1f", avg))" + (skipped > 0 ? " across \(ratings.count) of \(slots.count) weeks." : "."))
-                .font(.ui(12)).foregroundStyle(Theme.faint)
-            Chart(slots, id: \.0) { week, rating in
-                BarMark(x: .value("Week", week), y: .value("Rating", rating ?? 0))
-                    .foregroundStyle(rating == nil ? Color.clear : Theme.green.opacity(0.7))
-                    .cornerRadius(3)
-            }
-            .chartYScale(domain: 0...10)
-            .chartXAxis(.hidden)
-            .chartYAxis { AxisMarks(values: [0, 5, 10]) }
-            .frame(height: 110)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Weekly ratings averaging \(String(format: "%.1f", avg)) out of 10 across \(ratings.count) weeks")
-            HStack {
-                Text(DateText.formatted(slots.first!.0, "MMM yyyy")); Spacer(); Text(DateText.formatted(slots.last!.0, "MMM yyyy"))
-            }
-            .font(.ui(10)).foregroundStyle(Theme.faint)
-        }
-        .padding(16)
-        .card()
     }
 }
 

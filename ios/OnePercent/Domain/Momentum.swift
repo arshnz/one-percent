@@ -305,3 +305,271 @@ enum Momentum {
         )
     }
 }
+
+// MARK: - Objective Consistency & Real Cumulative Output
+
+struct RealConsistencySummary: Equatable {
+    let weekDone: Int
+    let weekTarget: Int
+    let last30Done: Int
+    let last30Scheduled: Int
+    let last30Pct: Int?
+    /// Plain percentage-point delta vs. the prior 30-day window (days 31–60 ago), when enough prior data exists.
+    let delta30Pct: Int?
+
+    var weekRemaining: Int { max(0, weekTarget - weekDone) }
+}
+
+enum RealConsistency {
+    /// Objective, verifiable consistency across active (non-paused, non-archived) habits:
+    /// - Current Mon–Sun week done vs. full week target
+    /// - Plain last-30-days hit rate (done ÷ scheduled, excluding unlogged today) + delta vs. prior 30 days.
+    static func summary(habits all: [Habit], now: Date, tz: String) -> RealConsistencySummary {
+        let active = all.filter { $0.archivedAt == nil && $0.pausedAt == nil }
+        let today = LocalDate.of(now, tz: tz)
+        let weekDates = ScheduleResolver.weekDates(of: today)
+        let d30From = LocalDate.shift(today, by: -29)
+        let d60From = LocalDate.shift(today, by: -59)
+        let d31To = LocalDate.shift(today, by: -30)
+
+        var weekDone = 0, weekTarget = 0
+        var last30Done = 0, last30Scheduled = 0
+        var prior30Done = 0, prior30Scheduled = 0
+
+        for h in active {
+            let sched = Schedule(h)
+            let bounds = ScheduleBounds(h, tz: tz)
+            let logs = h.logs ?? []
+            let hits = Set(logs.filter(\.isSuccess).map(\.date))
+            let loggedToday = logs.contains { $0.date == today }
+
+            // 1. This week (Mon–Sun)
+            switch sched {
+            case .weekly(let rawQuota):
+                let eligible = weekDates.filter(bounds.eligible)
+                let target = min(rawQuota, eligible.count)
+                let done = eligible.filter(hits.contains).count
+                weekTarget += target
+                weekDone += min(done, target)
+            case .days(let days):
+                for d in weekDates where bounds.eligible(d) && days.contains(LocalDate.weekday(d)) {
+                    weekTarget += 1
+                    if hits.contains(d) { weekDone += 1 }
+                }
+            }
+
+            // 2. Last 30 days (plain done ÷ scheduled, skipping unlogged today)
+            let recent = ScheduleResolver.resolveRange(sched, from: d30From, to: today, hitDates: hits, bounds: bounds)
+            for rd in recent where rd.scheduled {
+                if rd.date == today && !loggedToday { continue }
+                last30Scheduled += 1
+                if hits.contains(rd.date) { last30Done += 1 }
+            }
+
+            // 3. Prior 30 days (days -59...-30) for honest trend comparison
+            let prior = ScheduleResolver.resolveRange(sched, from: d60From, to: d31To, hitDates: hits, bounds: bounds)
+            for rd in prior where rd.scheduled {
+                prior30Scheduled += 1
+                if hits.contains(rd.date) { prior30Done += 1 }
+            }
+        }
+
+        let last30Pct = last30Scheduled > 0
+            ? Int((Double(min(last30Done, last30Scheduled)) / Double(last30Scheduled) * 100).rounded())
+            : nil
+        let prior30Pct = prior30Scheduled >= 5
+            ? Int((Double(min(prior30Done, prior30Scheduled)) / Double(prior30Scheduled) * 100).rounded())
+            : nil
+        let delta = (last30Pct != nil && prior30Pct != nil) ? (last30Pct! - prior30Pct!) : nil
+
+        return RealConsistencySummary(
+            weekDone: weekDone,
+            weekTarget: weekTarget,
+            last30Done: last30Done,
+            last30Scheduled: last30Scheduled,
+            last30Pct: last30Pct,
+            delta30Pct: delta
+        )
+    }
+
+    /// Plain hit rate (done ÷ scheduled) for a habit's displayed heatmap slice, skipping unlogged today.
+    static func rangeRate(cells: [MomentumData.Cell], today: String) -> (done: Int, scheduled: Int, pct: Int?) {
+        var done = 0, scheduled = 0
+        for c in cells {
+            let isUnloggedToday = c.date == today && c.count == 0 && c.status == nil
+            if c.scheduled && !isUnloggedToday { scheduled += 1 }
+            if c.count > 0 { done += 1 }
+        }
+        let pct = scheduled > 0 ? Int((Double(min(done, scheduled)) / Double(scheduled) * 100).rounded()) : nil
+        return (done, scheduled, pct)
+    }
+}
+
+/// Calculates real cumulative output banked from logged votes (e.g. "4h 20m", "240 pages",
+/// "42 km", or "avg 1.2/day" for taper habits) using each log's active phase target.
+enum HabitOutput {
+    enum Kind: Equatable {
+        case minutes
+        case km
+        case miles
+        case meters
+        case pages
+        case steps
+        case reps
+        case words
+        case glasses
+        case litres
+        case custom(String)
+
+        var canonicalKey: String {
+            switch self {
+            case .minutes: "minutes"
+            case .km: "km"
+            case .miles: "miles"
+            case .meters: "meters"
+            case .pages: "pages"
+            case .steps: "steps"
+            case .reps: "reps"
+            case .words: "words"
+            case .glasses: "glasses"
+            case .litres: "litres"
+            case .custom(let s): "custom:\(s)"
+            }
+        }
+    }
+
+    struct ParsedAmount: Equatable {
+        let value: Double
+        let kind: Kind
+    }
+
+    /// Extracts a measurable quantity + unit from a phase target or fail-safe action string.
+    static func parse(_ text: String) -> ParsedAmount? {
+        let s = text.trimmed.lowercased()
+        guard !s.isEmpty else { return nil }
+        // Match a number followed by optional whitespace and a unit word (e.g. "10 minutes", "1.5h", "3 km", "20 push-ups").
+        guard let regex = try? NSRegularExpression(pattern: #"(?:^|[^0-9.])(\d+(?:\.\d+)?)\s*([a-zA-Z][a-zA-Z\-]*)"#),
+              let match = regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+              let numRange = Range(match.range(at: 1), in: s),
+              let unitRange = Range(match.range(at: 2), in: s),
+              let rawNum = Double(s[numRange]), rawNum > 0
+        else { return nil }
+
+        let unit = String(s[unitRange])
+        switch unit {
+        case "h", "hr", "hrs", "hour", "hours":
+            return ParsedAmount(value: rawNum * 60.0, kind: .minutes)
+        case "m", "min", "mins", "minute", "minutes":
+            return ParsedAmount(value: rawNum, kind: .minutes)
+        case "km", "kms", "kilometer", "kilometers", "kilometre", "kilometres":
+            return ParsedAmount(value: rawNum, kind: .km)
+        case "mi", "mile", "miles":
+            return ParsedAmount(value: rawNum, kind: .miles)
+        case "meter", "meters", "metre", "metres":
+            return ParsedAmount(value: rawNum, kind: .meters)
+        case "page", "pages", "pg", "pgs":
+            return ParsedAmount(value: rawNum, kind: .pages)
+        case "step", "steps":
+            return ParsedAmount(value: rawNum, kind: .steps)
+        case "rep", "reps":
+            return ParsedAmount(value: rawNum, kind: .reps)
+        case "word", "words":
+            return ParsedAmount(value: rawNum, kind: .words)
+        case "glass", "glasses", "cup", "cups":
+            return ParsedAmount(value: rawNum, kind: .glasses)
+        case "l", "liter", "liters", "litre", "litres":
+            return ParsedAmount(value: rawNum, kind: .litres)
+        case "pushup", "pushups", "push-up", "push-ups",
+             "pullup", "pullups", "pull-up", "pull-ups",
+             "squat", "squats", "chapter", "chapters", "set", "sets",
+             "lap", "laps", "round", "rounds", "breath", "breaths":
+            let stem = unit.hasSuffix("s") ? unit : unit + "s"
+            return ParsedAmount(value: rawNum, kind: .custom(stem))
+        default:
+            return nil
+        }
+    }
+
+    static func format(_ total: Double, kind: Kind) -> String {
+        switch kind {
+        case .minutes:
+            let mins = Int(total.rounded())
+            if mins < 60 { return "\(mins)m" }
+            let h = mins / 60, m = mins % 60
+            return m == 0 ? "\(h)h" : "\(h)h \(m)m"
+        case .km:
+            return "\(formatNumber(total)) km"
+        case .miles:
+            return "\(formatNumber(total)) mi"
+        case .meters:
+            if total >= 1000 { return "\(formatNumber(total / 1000)) km" }
+            return "\(Int(total.rounded())) m"
+        case .pages:
+            return "\(Int(total.rounded())) \(Int(total.rounded()) == 1 ? "page" : "pages")"
+        case .steps:
+            let n = Int(total.rounded())
+            if n >= 10_000 { return String(format: "%.1fk steps", Double(n) / 1000.0) }
+            return "\(n.formatted()) steps"
+        case .reps:
+            return "\(Int(total.rounded())) reps"
+        case .words:
+            let n = Int(total.rounded())
+            if n >= 10_000 { return String(format: "%.1fk words", Double(n) / 1000.0) }
+            return "\(n.formatted()) words"
+        case .glasses:
+            return "\(Int(total.rounded())) glasses"
+        case .litres:
+            return "\(formatNumber(total)) L"
+        case .custom(let unit):
+            return "\(Int(total.rounded())) \(unit)"
+        }
+    }
+
+    private static func formatNumber(_ v: Double) -> String {
+        let rounded = (v * 10).rounded() / 10
+        return rounded.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(rounded))" : String(format: "%.1f", rounded)
+    }
+
+    /// Real cumulative output for `habit` across optional inclusive `[from...to]` dates.
+    /// Returns `nil` when the habit has no measurable numeric unit (e.g. "Wind-down routine").
+    static func summary(for habit: Habit, from: String? = nil, to: String? = nil) -> String? {
+        let allLogs = (habit.logs ?? []).filter { l in
+            if let from, l.date < from { return false }
+            if let to, l.date > to { return false }
+            return true
+        }
+
+        // Taper habits: show actual daily average logged instead of a sum.
+        if habit.kind == "break" && habit.breakMode == "taper" {
+            let counts = allLogs.compactMap(\.quantity)
+            guard counts.count >= 2 else { return nil }
+            let avg = Double(counts.reduce(0, +)) / Double(counts.count)
+            return "avg \(formatNumber(avg))/day"
+        }
+
+        // Deduplicate by date (prefer "target" over "failsafe").
+        var byDate: [String: HabitLog] = [:]
+        for l in allLogs where l.isSuccess {
+            if let existing = byDate[l.date], existing.status == "target" { continue }
+            byDate[l.date] = l
+        }
+
+        let fallbackTarget = habit.activePhase?.targetText ?? habit.sortedPhases.last?.targetText ?? ""
+        var totalsByKind: [String: (kind: Kind, sum: Double, count: Int)] = [:]
+
+        for l in byDate.values {
+            let text = l.status == "failsafe" ? habit.failSafeAction : (l.phase?.targetText ?? fallbackTarget)
+            guard let parsed = parse(text) else { continue }
+            let key = parsed.kind.canonicalKey
+            var cur = totalsByKind[key] ?? (parsed.kind, 0, 0)
+            cur.sum += parsed.value
+            cur.count += 1
+            totalsByKind[key] = cur
+        }
+
+        guard let best = totalsByKind.values.max(by: { $0.count < $1.count }), best.sum > 0 else {
+            return nil
+        }
+        return format(best.sum, kind: best.kind)
+    }
+}

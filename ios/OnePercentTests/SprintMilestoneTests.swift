@@ -168,4 +168,63 @@ import Testing
         let celebrated = JSONText.strings(restoredProfiles.first?.celebratedMilestones)
         #expect(celebrated.contains("habit:\(h.uid):votes:25"))
     }
+
+    @Test func habitOutputAndRealConsistencyCalculateAccurately() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: tz)!
+        // Sunday Dec 6, 2026 (Mon–Sun week is Nov 30 – Dec 6)
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 10))!
+        let today = LocalDate.of(now, tz: tz)
+        let created = now.addingTimeInterval(-86_400 * 70)
+
+        // Habit 1: Phase 1 = "5 minutes" (4 days), Phase 2 = "10 minutes" (4 days) + 1 failsafe ("2 minutes") = 62m = "1h 2m"
+        let med = makeHabit("a mindful person", action: "meditate", created: created)
+        med.failSafeAction = "2 minutes of breathing"
+        let p1 = Phase(phaseNumber: 1, targetText: "5 minutes")
+        p1.status = "graduated"
+        let p2 = Phase(phaseNumber: 2, targetText: "10 minutes")
+        p2.status = "active"
+        ctx.insert(p1); p1.habit = med
+        ctx.insert(p2); p2.habit = med
+
+        for i in 1...4 {
+            let l = HabitLog(date: LocalDate.shift(today, by: -i), status: "target")
+            ctx.insert(l); l.habit = med; l.phase = p2
+        }
+        for i in 5...8 {
+            let l = HabitLog(date: LocalDate.shift(today, by: -i), status: "target")
+            ctx.insert(l); l.habit = med; l.phase = p1
+        }
+        let fs = HabitLog(date: LocalDate.shift(today, by: -9), status: "failsafe")
+        ctx.insert(fs); fs.habit = med; fs.phase = p1
+
+        // Habit 2: Non-measurable habit ("Wind-down routine") -> returns nil
+        let windDown = makeHabit("well rested", action: "wind-down routine", created: created)
+        let wp = Phase(phaseNumber: 1, targetText: "Wind-down routine")
+        ctx.insert(wp); wp.habit = windDown
+        let wl = HabitLog(date: LocalDate.shift(today, by: -1), status: "target")
+        ctx.insert(wl); wl.habit = windDown; wl.phase = wp
+
+        // Habit 3: Taper habit -> daily average
+        let coffee = makeHabit("calm", action: "limit coffee", created: created)
+        coffee.kind = "break"; coffee.breakMode = "taper"
+        let c1 = HabitLog(date: LocalDate.shift(today, by: -2), status: "target"); c1.quantity = 1
+        let c2 = HabitLog(date: LocalDate.shift(today, by: -1), status: "target"); c2.quantity = 2
+        ctx.insert(c1); c1.habit = coffee
+        ctx.insert(c2); c2.habit = coffee
+        try ctx.save()
+
+        #expect(HabitOutput.summary(for: med) == "1h 2m")
+        #expect(HabitOutput.summary(for: windDown) == nil)
+        #expect(HabitOutput.summary(for: coffee) == "avg 1.5/day")
+
+        // RealConsistency: med is daily (7 due this Mon-Sun week, 6 logged Mon..Sat; Sun unlogged today excluded from 30d denom)
+        let summary = RealConsistency.summary(habits: [med], now: now, tz: tz)
+        #expect(summary.weekTarget == 7)
+        #expect(summary.weekDone == 6)
+        #expect(summary.weekRemaining == 1)
+        #expect(summary.last30Done == 9)
+        #expect(summary.last30Scheduled == 29) // 30 days minus unlogged today
+        #expect(summary.last30Pct == 31)
+    }
 }
