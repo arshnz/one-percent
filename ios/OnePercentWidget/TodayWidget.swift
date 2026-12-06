@@ -119,80 +119,90 @@ struct TodayWidgetView: View {
             let shown = Array(day.rows.prefix(maxRows))
             let overflowCount = max(0, day.rows.count - shown.count)
             let progress = day.progress
+            let compact = family == .systemMedium && shown.count >= 3
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    eyebrow("Today")
+                    eyebrow("Today", compact: compact)
                     Spacer(minLength: 4)
                     if day.rows.isEmpty {
                         Text("Nothing due")
-                            .font(.system(.caption2, weight: .medium))
+                            .font(.system(size: compact ? 10.5 : 11, weight: .medium))
                             .foregroundStyle(Palette.muted)
                     } else if day.votesLeft == 0 {
                         Label("All votes cast", systemImage: "checkmark")
-                            .font(.system(.caption2, weight: .semibold))
+                            .font(.system(size: compact ? 10.5 : 11, weight: .semibold))
                             .foregroundStyle(Palette.green)
                             .widgetAccentable()
                     } else {
                         let leftText = "\(day.votesLeft) left"
                         Text(overflowCount > 0 ? "\(leftText) · +\(overflowCount) more" : leftText)
-                            .font(.system(.caption2, weight: .semibold))
+                            .font(.system(size: compact ? 10.5 : 11, weight: .semibold))
                             .foregroundStyle(Palette.accent)
                             .lineLimit(1)
                             .widgetAccentable()
                     }
                 }
-                .padding(.bottom, 6)
+                .padding(.bottom, compact ? 3 : 6)
 
                 if progress.total > 0 {
                     progressBar(done: progress.done, total: progress.total, complete: day.votesLeft == 0)
-                        .padding(.bottom, family == .systemLarge ? 12 : 8)
+                        .padding(.bottom, family == .systemLarge ? 10 : (compact ? 5 : 8))
                 }
 
                 if day.rows.isEmpty {
                     Text("A rest day. No votes owed.")
                         .font(.system(.subheadline, design: .serif))
                         .foregroundStyle(Palette.ink2)
-                } else {
-                    VStack(alignment: .leading, spacing: family == .systemLarge ? 10 : 7) {
-                        ForEach(shown) { row($0) }
+                    Spacer(minLength: 0)
+                } else if compact {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { idx, item in
+                            if idx > 0 { Spacer(minLength: 3) }
+                            row(item, compact: true)
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                } else {
+                    VStack(alignment: .leading, spacing: family == .systemLarge ? 9 : 8) {
+                        ForEach(shown) { row($0, compact: false) }
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .dynamicTypeSize(...DynamicTypeSize.large)
         } else {
             emptyState
         }
     }
 
-    private func row(_ r: WidgetSnapshot.Row) -> some View {
+    private func row(_ r: WidgetSnapshot.Row, compact: Bool = false) -> some View {
         let detail = subtitle(for: r)
         return HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(Color(hex: r.accent))
-                .frame(width: 3, height: detail == nil ? 20 : 28)
+                .frame(width: 3, height: detail == nil ? (compact ? 15 : 20) : (compact ? 21 : 28))
                 .widgetAccentable()
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: compact ? 0 : 1) {
                 HStack(spacing: 4) {
                     if r.isAnchor {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 9))
+                            .font(.system(size: compact ? 8 : 9))
                             .foregroundStyle(Palette.accent)
                             .widgetAccentable()
                             .accessibilityHidden(true)
                     }
                     Text(r.title)
-                        .font(.system(.subheadline, design: .serif, weight: .medium))
+                        .font(.system(size: compact ? 13 : 15, weight: .medium, design: .serif))
                         .foregroundStyle(r.done ? Palette.muted : Palette.ink)
                         .strikethrough(r.done, color: Palette.faint)
                         .lineLimit(1)
                 }
                 if let detail {
                     Text(detail)
-                        .font(.system(.caption2))
+                        .font(.system(size: compact ? 10 : 11))
                         .foregroundStyle(Palette.muted)
                         .lineLimit(1)
                 }
@@ -200,19 +210,20 @@ struct TodayWidgetView: View {
             Spacer(minLength: 4)
             if r.optionalToday && !r.done {
                 Text("optional")
-                    .font(.system(.caption2))
+                    .font(.system(size: compact ? 10 : 11))
                     .foregroundStyle(Palette.faint)
             }
-            trailingControl(for: r)
+            trailingControl(for: r, compact: compact)
         }
     }
 
-    @ViewBuilder private func trailingControl(for r: WidgetSnapshot.Row) -> some View {
+    @ViewBuilder private func trailingControl(for r: WidgetSnapshot.Row, compact: Bool = false) -> some View {
+        let hit: CGFloat = compact ? 25 : 32
         if r.isTaper {
             if r.done {
                 statusIcon(r)
-                    .font(.system(size: 18))
-                    .frame(width: 30, height: 30)
+                    .font(.system(size: compact ? 17 : 18))
+                    .frame(width: hit, height: hit)
                     .widgetAccentable()
                     .accessibilityLabel("\(r.title) logged")
             } else {
@@ -224,15 +235,15 @@ struct TodayWidgetView: View {
                 }
                 .foregroundStyle(Palette.ink2)
                 .padding(.horizontal, 7)
-                .padding(.vertical, 4)
+                .padding(.vertical, compact ? 3 : 4)
                 .background(Palette.faint.opacity(0.14), in: Capsule())
                 .accessibilityLabel("Open app to log count for \(r.title)")
             }
         } else {
             Button(intent: ToggleHabitVoteIntent(habitUid: r.uid)) {
                 statusIcon(r)
-                    .font(.system(size: 20))
-                    .frame(width: 32, height: 32)
+                    .font(.system(size: compact ? 18 : 20))
+                    .frame(width: hit, height: hit)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -513,9 +524,9 @@ struct TodayWidgetView: View {
         }
     }
 
-    private func eyebrow(_ s: String) -> some View {
+    private func eyebrow(_ s: String, compact: Bool = false) -> some View {
         Text(s.uppercased())
-            .font(.system(.caption2, weight: .semibold))
+            .font(.system(size: compact ? 10 : 11, weight: .semibold))
             .tracking(1.6)
             .foregroundStyle(Palette.faint)
             .accessibilityAddTraits(.isHeader)
