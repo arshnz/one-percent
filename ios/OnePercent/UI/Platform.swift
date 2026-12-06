@@ -148,6 +148,8 @@ struct MacCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Habit") { router.architect = ArchitectSeed() }
                 .keyboardShortcut("n")
+            Button("Start a Sprint…") { router.showNewSprint = true }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { router.showSettings = true }

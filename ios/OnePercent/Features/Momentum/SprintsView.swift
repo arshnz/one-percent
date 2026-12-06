@@ -311,6 +311,7 @@ struct SprintDetailSheet: View {
             .sheet(isPresented: $showFinishPrompt) {
                 finishSheet(progress)
                     .presentationDetents([.medium])
+                    .macSheet(width: 480, height: 360)
             }
             .confirmationDialog("Delete this sprint?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete sprint", role: .destructive) {
@@ -850,10 +851,12 @@ struct SprintsSheet: View {
             .sheet(isPresented: $showNew) {
                 NewSprintSheet(habits: habits, today: today)
                     .toasts()
+                    .macSheet(width: 520, height: 560)
             }
             .sheet(item: $openSprint) { s in
                 SprintDetailSheet(sprint: s, habits: habits, today: today, tz: tz)
                     .toasts()
+                    .macSheet(width: 560, height: 680)
             }
         }
         .presentationDragIndicator(.visible)

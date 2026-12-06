@@ -14,6 +14,8 @@ struct HabitCardView: View {
     var isActualToday = true
     /// Real current calendar date in the user's timezone (defaults to `today`).
     var actualToday: String? = nil
+    /// MacHabitDetail shows HabitMomentumCard directly below, which already renders milestones.
+    var showMilestones = true
     var onEdit: ((Habit) -> Void)?
     /// Called after anything is written, so the Launchpad can replan reminders.
     let onChanged: () -> Void
@@ -115,10 +117,12 @@ struct HabitCardView: View {
                 }
             }
             .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 12)
-            Theme.line.frame(height: 1)
-                .padding(.horizontal, 24)
-            HabitMilestonesSection(habit: h, accent: accent)
-                .padding(.horizontal, 24).padding(.vertical, 14)
+            if showMilestones {
+                Theme.line.frame(height: 1)
+                    .padding(.horizontal, 24)
+                HabitMilestonesSection(habit: h, accent: accent)
+                    .padding(.horizontal, 24).padding(.vertical, 14)
+            }
             cardFooter
                 .padding(.horizontal, 24).padding(.bottom, 20)
         }

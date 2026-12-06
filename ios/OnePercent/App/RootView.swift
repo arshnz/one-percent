@@ -47,6 +47,7 @@ struct RootView: View {
     var architect: ArchitectSeed?
     var showCoach = false
     var showSettings = false
+    var showNewSprint = false
 }
 
 struct MainTabView: View {
