@@ -41,6 +41,12 @@ nonisolated enum LocalDate {
         return utc.component(.weekday, from: d) - 1
     }
 
+    /// Stable whole-day index for deterministic rotation across dates.
+    static func dayIndex(_ iso: String) -> Int {
+        guard let d = parse(iso) else { return 0 }
+        return Int(floor(d.timeIntervalSince1970 / 86_400))
+    }
+
     static func shift(_ iso: String, by days: Int) -> String {
         guard let d = parse(iso), let out = utc.date(byAdding: .day, value: days, to: d) else { return iso }
         return utcFormatter.string(from: out)

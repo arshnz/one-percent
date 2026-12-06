@@ -56,6 +56,20 @@ import SwiftData
     /// The monthly "rate your areas" nudge — only fires once ~4 weeks pass
     /// without a rating.
     var ratingNudgeEnabled: Bool = true
+    /// Opt-in Compass reminder for your life purpose.
+    var purposeReminderEnabled: Bool = false
+    /// JSON array of "HH:MM" times (24-hour) for life purpose reminders.
+    var purposeReminderTimes: String = #"["12:30"]"#
+    /// JSON array of weekdays (0 = Sunday … 6 = Saturday) for life purpose reminders.
+    var purposeReminderDays: String = "[0,1,2,3,4,5,6]"
+    /// Opt-in Compass reminder for your values.
+    var valuesReminderEnabled: Bool = false
+    /// JSON array of "HH:MM" times (24-hour) for values reminders.
+    var valuesReminderTimes: String = #"["09:00"]"#
+    /// JSON array of weekdays (0 = Sunday … 6 = Saturday) for values reminders.
+    var valuesReminderDays: String = "[0,1,2,3,4,5,6]"
+    /// "rotate" (highlight one value per reminder) | "all" (show all active values together).
+    var valuesReminderMode: String = "rotate"
     var createdAt: Date = Date()
 
     init() {}

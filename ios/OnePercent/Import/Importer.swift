@@ -47,6 +47,13 @@ enum Importer {
         if let v = export.user.checkInTime { profile.checkInTime = v }
         if let v = export.user.anchorLimit { profile.anchorLimit = v }
         if let v = export.user.ratingNudgeEnabled { profile.ratingNudgeEnabled = v }
+        if let v = export.user.purposeReminderEnabled { profile.purposeReminderEnabled = v }
+        if let v = export.user.purposeReminderTimes { profile.purposeReminderTimes = v }
+        if let v = export.user.purposeReminderDays { profile.purposeReminderDays = v }
+        if let v = export.user.valuesReminderEnabled { profile.valuesReminderEnabled = v }
+        if let v = export.user.valuesReminderTimes { profile.valuesReminderTimes = v }
+        if let v = export.user.valuesReminderDays { profile.valuesReminderDays = v }
+        if let v = export.user.valuesReminderMode { profile.valuesReminderMode = v }
         ctx.insert(profile)
 
         // The web app had one workstation per user in practice; if there were

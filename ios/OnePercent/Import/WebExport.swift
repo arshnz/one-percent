@@ -31,6 +31,13 @@ struct WebExport: Decodable {
         let checkInTime: String?
         let anchorLimit: Int?
         let ratingNudgeEnabled: Bool?
+        let purposeReminderEnabled: Bool?
+        let purposeReminderTimes: String?
+        let purposeReminderDays: String?
+        let valuesReminderEnabled: Bool?
+        let valuesReminderTimes: String?
+        let valuesReminderDays: String?
+        let valuesReminderMode: String?
     }
 
     struct Workstation: Decodable {

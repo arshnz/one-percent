@@ -13,6 +13,7 @@ struct SettingsView: View {
     @Query private var profiles: [Profile]
     @Query private var habits: [Habit]
     @Query private var checkIns: [CheckIn]
+    @Query private var values: [LifeValue]
 
     @State private var name = ""
     @State private var personalContext = ""
@@ -30,6 +31,7 @@ struct SettingsView: View {
     @State private var nextReminder: (title: String, at: Date)?
     @State private var anchorLimit = 3
     @State private var ratingNudgeOn = true
+    @State private var compassReminderSheet: CompassReminderKind?
     @State private var loaded = false
     @State private var savedOnDismiss = false
 
@@ -69,6 +71,31 @@ struct SettingsView: View {
                             DatePicker("Check-in at", selection: $checkInAt, displayedComponents: .hourAndMinute)
                         }
                         Toggle("Monthly life check", isOn: $ratingNudgeOn).tint(Theme.accent)
+                        let compassPrefs = Reminders.Prefs(profile)
+                        Button {
+                            compassReminderSheet = .purpose
+                        } label: {
+                            LabeledContent("Life purpose") {
+                                HStack(spacing: 4) {
+                                    Text(Reminders.summaryLine(compassPrefs.purpose))
+                                        .foregroundStyle(compassPrefs.purpose.enabled ? Theme.accent : Theme.faint)
+                                    Image(systemName: "chevron.right").font(.ui(11, weight: .semibold)).foregroundStyle(Theme.faint)
+                                }
+                            }
+                        }
+                        .foregroundStyle(Theme.ink)
+                        Button {
+                            compassReminderSheet = .values
+                        } label: {
+                            LabeledContent("Values") {
+                                HStack(spacing: 4) {
+                                    Text(Reminders.summaryLine(compassPrefs.values))
+                                        .foregroundStyle(compassPrefs.values.enabled ? Theme.accent : Theme.faint)
+                                    Image(systemName: "chevron.right").font(.ui(11, weight: .semibold)).foregroundStyle(Theme.faint)
+                                }
+                            }
+                        }
+                        .foregroundStyle(Theme.ink)
                         if let n = nextReminder {
                             LabeledContent("Next") {
                                 VStack(alignment: .trailing, spacing: 2) {
@@ -83,7 +110,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("The digest lists today's intentions in one notification. Each habit nudges you at its own reminder time, set in the Architect — weekly habits stay quiet while you have slack. The check-in nudge arrives on Sundays. The monthly life check asks you to rate your areas in the Compass, only after about four weeks without a rating.")
+                    Text("The digest lists today's intentions in one notification. Each habit nudges you at its own reminder time, set in the Architect — weekly habits stay quiet while you have slack. The check-in nudge arrives on Sundays. Life purpose and values reminders can also be adjusted right from the Compass.")
                 }
                 #else
                 Section {
@@ -174,6 +201,13 @@ struct SettingsView: View {
             if loaded && !savedOnDismiss { save() }
         }
         .sheet(item: $backup) { file in ShareSheet(items: [file.url]) }
+        .sheet(item: $compassReminderSheet) { kind in
+            CompassReminderSheet(kind: kind, profile: profile, values: values) {
+                if let p = profile { remindersOn = p.remindersEnabled }
+                Task { nextReminder = await Reminders.next() }
+            }
+            .macSheet(width: 500, height: 620)
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { restore($0) }
         .confirmationDialog("Erase everything, on every device?", isPresented: $confirmErase, titleVisibility: .visible) {
             Button("Erase all data", role: .destructive) { erase() }
@@ -216,9 +250,12 @@ struct SettingsView: View {
         let habits = habits, checkIns = checkIns
         let prefs = Reminders.Prefs(p)
         let nudge = Compass.plannedNudge(profile: p, ctx: ctx, tz: timezone)
+        let liveValues = Compass.activeValues(values).map(\.text)
+        let purpose = p.lifePurpose
         Task {
             await Reminders.reschedule(
-                habits: habits, checkIns: checkIns, tz: timezone, enabled: remindersOn, prefs: prefs, ratingNudge: nudge
+                habits: habits, checkIns: checkIns, tz: timezone, enabled: remindersOn, prefs: prefs,
+                ratingNudge: nudge, lifePurpose: purpose, values: liveValues
             )
             nextReminder = await Reminders.next()
         }

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UserNotifications
 
 // The Compass, as one page: values at the roots, your anchors as the trunk,
 // one row per area of life (how it's going now, where it's heading, and the
@@ -15,7 +16,19 @@ struct CompassView: View {
     @Query private var ratings: [DomainRating]
     @Query private var values: [LifeValue]
 
-    private enum Sheet: String, Identifiable { case domains, snapshots; var id: String { rawValue } }
+    private enum Sheet: Identifiable {
+        case domains
+        case snapshots
+        case reminder(CompassReminderKind)
+
+        var id: String {
+            switch self {
+            case .domains: "domains"
+            case .snapshots: "snapshots"
+            case .reminder(let k): "reminder-\(k.rawValue)"
+            }
+        }
+    }
 
     @State private var sheet: Sheet?
     @State private var expanded: Set<String> = []
@@ -39,7 +52,7 @@ struct CompassView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header.phoneOnly()
-                    LifePurposeCard(profile: profile)
+                    LifePurposeCard(profile: profile, onConfigureReminder: { sheet = .reminder(.purpose) })
                     valuesCard
                     anchorsCard
                     VStack(alignment: .leading, spacing: 10) {
@@ -82,6 +95,9 @@ struct CompassView: View {
             switch s {
             case .domains: ManageDomainsSheet().macSheet(width: 520, height: 560)
             case .snapshots: SnapshotsSheet().macSheet(width: 560, height: 620)
+            case .reminder(let kind):
+                CompassReminderSheet(kind: kind, profile: profile, values: values)
+                    .macSheet(width: 500, height: 620)
             }
         }
         .confirmationDialog("Start your Compass fresh?", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -147,7 +163,16 @@ struct CompassView: View {
     }
 
     private var valuesCard: some View {
-        SectionCard(title: "Values", icon: "leaf") {
+        let prefs = Reminders.Prefs(profile)
+        return SectionCard(title: "Values", icon: "leaf", trailing: {
+            CompassReminderButton(
+                reminder: prefs.values,
+                masterEnabled: profile?.remindersEnabled ?? true,
+                accessibilityName: "Values reminder"
+            ) {
+                sheet = .reminder(.values)
+            }
+        }) {
             let live = Compass.activeValues(values)
             if live.isEmpty {
                 Text("What matters most to you? A handful of words — family, health, craft — that your goals can hang their “why” on.")
@@ -182,12 +207,14 @@ struct CompassView: View {
             default:
                 try Compass.addValue(valueText, ctx: ctx)
             }
+            Task { await Reminders.reschedule(ctx: ctx) }
         } catch { toasts.error("Could not save that value.") }
     }
 
     private func archive(_ v: LifeValue) {
         v.archivedAt = Date()
         try? ctx.save()
+        Task { await Reminders.reschedule(ctx: ctx) }
         toasts.show("Value removed. Goals that used it still show it, greyed out.")
     }
 
@@ -263,6 +290,7 @@ struct CompassView: View {
 
 private struct LifePurposeCard: View {
     let profile: Profile?
+    let onConfigureReminder: () -> Void
 
     @Environment(\.modelContext) private var ctx
     @Environment(Toasts.self) private var toasts
@@ -274,7 +302,15 @@ private struct LifePurposeCard: View {
     private var isDirty: Bool { loaded && text.trimmed != savedValue }
 
     var body: some View {
-        SectionCard(title: "Life purpose", icon: "sparkles") {
+        let prefs = Reminders.Prefs(profile)
+        SectionCard(title: "Life purpose", icon: "sparkles", trailing: {
+            CompassReminderButton(
+                reminder: prefs.purpose,
+                masterEnabled: profile?.remindersEnabled ?? true,
+                accessibilityName: "Life purpose reminder",
+                action: onConfigureReminder
+            )
+        }) {
             TextField("What are you here for? Write your life purpose…", text: $text, axis: .vertical)
                 .font(.serif(16))
                 .foregroundStyle(Theme.ink)
@@ -313,6 +349,7 @@ private struct LifePurposeCard: View {
         focused = false
         do {
             try ctx.save()
+            Task { await Reminders.reschedule(ctx: ctx) }
             toasts.show(p.lifePurpose == nil ? "Life purpose cleared." : "Life purpose saved.")
         } catch {
             toasts.error("Could not save your life purpose.")
@@ -949,21 +986,419 @@ enum CompassAISlot {
     }
 }
 
-private struct SectionCard<Content: View>: View {
+// MARK: - Compass Reminders (Purpose & Values)
+
+enum CompassReminderKind: String, Identifiable {
+    case purpose
+    case values
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .purpose: "Purpose reminder"
+        case .values: "Values reminder"
+        }
+    }
+
+    var toggleLabel: String {
+        switch self {
+        case .purpose: "Remind me about my purpose"
+        case .values: "Remind me about my values"
+        }
+    }
+}
+
+private struct CompassReminderButton: View {
+    let reminder: Reminders.CompassReminder
+    let masterEnabled: Bool
+    let accessibilityName: String
+    let action: () -> Void
+
+    private var active: Bool { reminder.enabled && masterEnabled && !reminder.times.isEmpty && !reminder.days.isEmpty }
+
+    private var compactLabel: String {
+        guard reminder.enabled, !reminder.times.isEmpty, !reminder.days.isEmpty else { return "Remind" }
+        if !masterEnabled { return "Muted" }
+        if reminder.times.count == 1 {
+            return Reminders.formatClock(reminder.times[0])
+        }
+        return "\(reminder.times.count)×/day"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: active ? "bell.fill" : "bell")
+                    .font(.ui(11, weight: .semibold))
+                Text(compactLabel)
+                    .font(.ui(11.5, weight: .medium))
+            }
+            .foregroundStyle(active ? Theme.accent : Theme.faint)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(active ? Theme.accentSoft : Theme.panel, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(accessibilityName): \(active ? Reminders.summaryLine(reminder) : "Off")")
+    }
+}
+
+struct CompassReminderSheet: View {
+    let kind: CompassReminderKind
+    let profile: Profile?
+    let values: [LifeValue]
+    var onSaved: (() -> Void)? = nil
+
+    @Environment(\.modelContext) private var ctx
+    @Environment(\.dismiss) private var dismiss
+    @Environment(Toasts.self) private var toasts
+
+    @State private var enabled = false
+    @State private var times: [Date] = []
+    @State private var days: Set<Int> = Set(0...6)
+    @State private var rotateValues = true
+    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var loaded = false
+    @State private var savedOnDismiss = false
+
+    private static let maxTimesPerDay = 4
+    private static let suggestedMinutes = [8 * 60 + 30, 12 * 60 + 30, 16 * 60 + 30, 20 * 60]
+    /// Mon–Sun display order, mapping to LocalDate weekday (0 = Sun ... 6 = Sat).
+    private static let weekdayButtons: [(day: Int, short: String, name: String)] = [
+        (1, "M", "Monday"), (2, "T", "Tuesday"), (3, "W", "Wednesday"),
+        (4, "T", "Thursday"), (5, "F", "Friday"), (6, "S", "Saturday"), (0, "S", "Sunday"),
+    ]
+
+    private var activeValues: [String] { Compass.activeValues(values).map(\.text) }
+    private var purposeText: String? { profile?.lifePurpose?.trimmed.nonEmpty }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(kind.toggleLabel, isOn: $enabled).tint(Theme.accent)
+
+                    if enabled, let p = profile, !p.remindersEnabled {
+                        HStack {
+                            Text("All notifications are currently turned off in Settings.")
+                                .font(.ui(12.5)).foregroundStyle(Theme.amber)
+                            Spacer()
+                            Button("Turn on") {
+                                p.remindersEnabled = true
+                                try? ctx.save()
+                            }
+                            .font(.ui(12.5, weight: .semibold))
+                        }
+                    }
+
+                    #if os(iOS)
+                    if enabled && notificationStatus == .denied {
+                        Button("Notifications are off for One Percent — open Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .font(.ui(13))
+                    }
+                    #endif
+
+                    if enabled && kind == .purpose && purposeText == nil {
+                        Text("Write your life purpose in the Compass first — reminders will start as soon as it’s saved.")
+                            .font(.ui(12.5)).foregroundStyle(Theme.muted)
+                    }
+                    if enabled && kind == .values && activeValues.isEmpty {
+                        Text("Add at least one value in the Compass first — reminders will start as soon as you have one.")
+                            .font(.ui(12.5)).foregroundStyle(Theme.muted)
+                    }
+                } footer: {
+                    #if os(macOS)
+                    Text("Your schedule syncs via iCloud and delivers on your iPhone so nothing notifies twice.")
+                    #else
+                    Text(kind == .purpose
+                         ? "Keep your purpose top of mind during the day — especially helpful while a new purpose is taking root."
+                         : "Gentle check-ins to bring your core values into the middle of an ordinary day.")
+                    #endif
+                }
+
+                if enabled {
+                    Section {
+                        ForEach(times.indices, id: \.self) { i in
+                            HStack {
+                                DatePicker(
+                                    times.count == 1 ? "Time" : "Time \(i + 1)",
+                                    selection: Binding(
+                                        get: { times[i] },
+                                        set: { times[i] = $0 }
+                                    ),
+                                    displayedComponents: .hourAndMinute
+                                )
+                                if times.count > 1 {
+                                    Button {
+                                        times.remove(at: i)
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill")
+                                            .foregroundStyle(Theme.faint)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Remove time \(i + 1)")
+                                }
+                            }
+                        }
+
+                        if times.count < Self.maxTimesPerDay {
+                            Button {
+                                addTime()
+                            } label: {
+                                Label("Add another time", systemImage: "plus.circle")
+                                    .font(.ui(14, weight: .medium))
+                            }
+                            .foregroundStyle(Theme.accent)
+                        }
+                    } header: {
+                        Text("When")
+                    } footer: {
+                        Text("Add up to \(Self.maxTimesPerDay) times if you’d like a few gentle touchpoints during the day.")
+                    }
+
+                    Section {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 8) {
+                                presetChip("Every day", target: Set(0...6))
+                                presetChip("Weekdays", target: [1, 2, 3, 4, 5])
+                                presetChip("Weekends", target: [0, 6])
+                            }
+                            HStack(spacing: 6) {
+                                ForEach(Self.weekdayButtons, id: \.day) { item in
+                                    let on = days.contains(item.day)
+                                    Button {
+                                        toggleDay(item.day)
+                                    } label: {
+                                        Text(item.short)
+                                            .font(.ui(13, weight: .semibold))
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 36)
+                                            .foregroundStyle(on ? Theme.buttonText : Theme.ink2)
+                                            .background(on ? Theme.button : Theme.panel, in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(item.name)
+                                    .accessibilityAddTraits(on ? .isSelected : [])
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    } header: {
+                        Text("Days")
+                    }
+
+                    if kind == .values {
+                        Section {
+                            Picker("Show", selection: $rotateValues) {
+                                Text("One value at a time").tag(true)
+                                Text("All values together").tag(false)
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                        } header: {
+                            Text("Style")
+                        } footer: {
+                            Text(rotateValues
+                                 ? "Rotates through your values so each notification gives you one clear focus."
+                                 : "Shows all of your active values together in one reminder.")
+                        }
+                    }
+
+                    Section {
+                        previewCard
+                            .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                    } header: {
+                        Text("Notification preview")
+                    }
+                }
+            }
+            .navigationTitle(kind.title)
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        savedOnDismiss = true
+                        save()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .onAppear {
+            loadIfNeeded()
+            Task {
+                notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            }
+        }
+        .onDisappear {
+            if loaded && !savedOnDismiss { save() }
+        }
+    }
+
+    private var previewTitle: String {
+        switch kind {
+        case .purpose:
+            return "Your life purpose"
+        case .values:
+            if activeValues.isEmpty { return "Your value · Family" }
+            if rotateValues || activeValues.count == 1 { return "Your value · \(activeValues[0])" }
+            return "Your values"
+        }
+    }
+
+    private var previewBody: String {
+        switch kind {
+        case .purpose:
+            return purposeText ?? "Your saved life purpose will appear here."
+        case .values:
+            if rotateValues || activeValues.count <= 1 {
+                return "Pause for a moment — let this guide your next choice."
+            }
+            return activeValues.joined(separator: " · ")
+        }
+    }
+
+    private var previewCard: some View {
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: kind == .purpose ? "sparkles" : "leaf.fill")
+                .font(.ui(15, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 34, height: 34)
+                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(previewTitle)
+                        .font(.ui(13.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    Text(times.first.map { Reminders.formatClock(Self.minutes(of: $0)) } ?? "now")
+                        .font(.ui(11))
+                        .foregroundStyle(Theme.faint)
+                }
+                Text(previewBody)
+                    .font(.ui(13))
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(3)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func presetChip(_ label: String, target: Set<Int>) -> some View {
+        let selected = days == target
+        return Button {
+            days = target
+        } label: {
+            Text(label)
+                .font(.ui(12, weight: .medium))
+                .foregroundStyle(selected ? Theme.accent : Theme.ink2)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(selected ? Theme.accentSoft : Theme.panel, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggleDay(_ d: Int) {
+        if days.contains(d) {
+            if days.count > 1 { days.remove(d) }
+        } else {
+            days.insert(d)
+        }
+    }
+
+    private func addTime() {
+        let existing = Set(times.map(Self.minutes(of:)))
+        let nextMins = Self.suggestedMinutes.first { !existing.contains($0) } ?? ((existing.max() ?? 12 * 60) + 120) % 1440
+        times.append(Self.date(fromMinutes: nextMins))
+    }
+
+    private func loadIfNeeded() {
+        guard !loaded else { return }
+        loaded = true
+        let prefs = Reminders.Prefs(profile)
+        let config = kind == .purpose ? prefs.purpose : prefs.values
+        enabled = config.enabled
+        times = config.times.map(Self.date(fromMinutes:))
+        if times.isEmpty {
+            let def = kind == .purpose ? Reminders.defaultPurposeMinutes : Reminders.defaultValuesMinutes
+            times = [Self.date(fromMinutes: def)]
+        }
+        days = config.days.isEmpty ? Set(0...6) : config.days
+        rotateValues = config.rotateValues
+    }
+
+    private func save() {
+        guard let p = profile else { return }
+        let sortedUnique = Array(Set(times.map(Self.minutes(of:)))).sorted()
+        let hhmmList = sortedUnique.map { String(format: "%02d:%02d", $0 / 60, $0 % 60) }
+        let dayList = days.sorted()
+
+        switch kind {
+        case .purpose:
+            p.purposeReminderEnabled = enabled
+            p.purposeReminderTimes = JSONText.encode(hhmmList)
+            p.purposeReminderDays = JSONText.encode(dayList)
+        case .values:
+            p.valuesReminderEnabled = enabled
+            p.valuesReminderTimes = JSONText.encode(hhmmList)
+            p.valuesReminderDays = JSONText.encode(dayList)
+            p.valuesReminderMode = rotateValues ? "rotate" : "all"
+        }
+        try? ctx.save()
+        let onSaved = onSaved
+        Task {
+            await Reminders.reschedule(ctx: ctx)
+            onSaved?()
+        }
+    }
+
+    private static func minutes(of d: Date) -> Int {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    }
+
+    private static func date(fromMinutes mins: Int) -> Date {
+        let clamped = max(0, min(1439, mins))
+        return Calendar.current.date(bySettingHour: clamped / 60, minute: clamped % 60, second: 0, of: Date()) ?? Date()
+    }
+}
+
+private struct SectionCard<Trailing: View, Content: View>: View {
     let title: String
     let icon: String
+    @ViewBuilder let trailing: Trailing
     @ViewBuilder let content: Content
+
+    init(title: String, icon: String, @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.icon = icon
+        self.trailing = trailing()
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.ui(12))
                 Eyebrow(title, color: Theme.ink2)
+                Spacer()
+                trailing
             }
             content
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+    }
+}
+
+extension SectionCard where Trailing == EmptyView {
+    init(title: String, icon: String, @ViewBuilder content: () -> Content) {
+        self.init(title: title, icon: icon, trailing: { EmptyView() }, content: content)
     }
 }

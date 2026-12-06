@@ -16,6 +16,7 @@ struct LaunchpadView: View {
     @Query private var phases: [Phase]
     @Query private var profiles: [Profile]
     @Query private var ratings: [DomainRating]
+    @Query private var values: [LifeValue]
     @Query(sort: \Sprint.createdAt, order: .reverse) private var sprints: [Sprint]
 
     @State private var now = Date()
@@ -272,9 +273,12 @@ struct LaunchpadView: View {
         .task(id: reminderInputs) {
             let enabled = profiles.first?.remindersEnabled ?? true
             let prefs = Reminders.Prefs(profiles.first)
+            let liveValues = Compass.activeValues(values).map(\.text)
             await Reminders.reschedule(
                 habits: habits, checkIns: checkIns, tz: tz, enabled: enabled, prefs: prefs,
-                ratingNudge: Compass.plannedNudge(profile: profiles.first, ctx: ctx, tz: tz)
+                ratingNudge: Compass.plannedNudge(profile: profiles.first, ctx: ctx, tz: tz),
+                lifePurpose: profiles.first?.lifePurpose,
+                values: liveValues
             )
         }
         // Midnight rolls the day over even if the app stays open.
@@ -575,7 +579,16 @@ struct LaunchpadView: View {
         h.combine(profiles.first?.checkInNudgeEnabled)
         h.combine(profiles.first?.checkInTime)
         h.combine(profiles.first?.ratingNudgeEnabled)
+        h.combine(profiles.first?.lifePurpose)
+        h.combine(profiles.first?.purposeReminderEnabled)
+        h.combine(profiles.first?.purposeReminderTimes)
+        h.combine(profiles.first?.purposeReminderDays)
+        h.combine(profiles.first?.valuesReminderEnabled)
+        h.combine(profiles.first?.valuesReminderTimes)
+        h.combine(profiles.first?.valuesReminderDays)
+        h.combine(profiles.first?.valuesReminderMode)
         h.combine(ratings.map(\.date).max())
+        for v in Compass.activeValues(values) { h.combine(v.uid); h.combine(v.text) }
         for x in habits {
             h.combine(x.uid); h.combine(x.reminderTime); h.combine(x.reminderEnabled); h.combine(x.pausedAt); h.combine(x.archivedAt)
             h.combine(x.scheduleType); h.combine(x.scheduleDays); h.combine(x.timesPerWeek); h.combine(x.title)

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import UserNotifications
 
 // Reminders as local notifications — the on-device replacement for the
@@ -24,7 +25,20 @@ enum Reminders {
     static let midWeekNudgeDay = 4
     static let checkInHour = 17
     static let digestHour = 6
+    static let defaultPurposeMinutes = 12 * 60 + 30
+    static let defaultValuesMinutes = 9 * 60
+    static let maxPending = 64
     static let prefix = "op."
+
+    struct CompassReminder: Equatable {
+        var enabled = false
+        /// Minutes from midnight, sorted & deduplicated.
+        var times: [Int] = []
+        /// Weekdays 0 = Sunday … 6 = Saturday.
+        var days: Set<Int> = Set(0...6)
+        /// Values only: true = rotate one value per reminder; false = list all active values.
+        var rotateValues = true
+    }
 
     /// What the user has switched on, and when.
     ///
@@ -39,6 +53,8 @@ enum Reminders {
         var digestMinutes = digestHour * 60
         var checkIn = true
         var checkInMinutes = checkInHour * 60
+        var purpose = CompassReminder(enabled: false, times: [defaultPurposeMinutes], days: Set(0...6), rotateValues: false)
+        var values = CompassReminder(enabled: false, times: [defaultValuesMinutes], days: Set(0...6), rotateValues: true)
 
         static let `default` = Prefs()
 
@@ -51,7 +67,55 @@ enum Reminders {
             digestMinutes = LocalDate.parseHHMM(p.digestTime) ?? Reminders.digestHour * 60
             checkIn = p.checkInNudgeEnabled
             checkInMinutes = LocalDate.parseHHMM(p.checkInTime) ?? Reminders.checkInHour * 60
+            purpose = CompassReminder(
+                enabled: p.purposeReminderEnabled,
+                times: Reminders.parseTimes(p.purposeReminderTimes, fallback: [Reminders.defaultPurposeMinutes]),
+                days: Reminders.parseDays(p.purposeReminderDays),
+                rotateValues: false
+            )
+            values = CompassReminder(
+                enabled: p.valuesReminderEnabled,
+                times: Reminders.parseTimes(p.valuesReminderTimes, fallback: [Reminders.defaultValuesMinutes]),
+                days: Reminders.parseDays(p.valuesReminderDays),
+                rotateValues: p.valuesReminderMode != "all"
+            )
         }
+    }
+
+    static func parseTimes(_ json: String, fallback: [Int]) -> [Int] {
+        let parsed = Set(JSONText.strings(json).compactMap { LocalDate.parseHHMM($0) }).sorted()
+        return parsed.isEmpty ? fallback : parsed
+    }
+
+    static func parseDays(_ json: String) -> Set<Int> {
+        let raw = JSONText.decode([Int].self, json, default: Array(0...6))
+        return Set(raw.filter { (0...6).contains($0) })
+    }
+
+    static func formatClock(_ mins: Int) -> String {
+        let clamped = max(0, min(1439, mins))
+        let h24 = clamped / 60, m = clamped % 60
+        let period = h24 < 12 ? "AM" : "PM"
+        let h12 = h24 % 12 == 0 ? 12 : h24 % 12
+        return m == 0 ? "\(h12) \(period)" : String(format: "%d:%02d %@", h12, m, period)
+    }
+
+    static func daysLabel(_ days: Set<Int>) -> String {
+        let weekdays: Set<Int> = [1, 2, 3, 4, 5]
+        let weekend: Set<Int> = [0, 6]
+        if days.count == 7 { return "Daily" }
+        if days == weekdays { return "Weekdays" }
+        if days == weekend { return "Weekends" }
+        let short = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        // Mon–Sun display order
+        let ordered = [1, 2, 3, 4, 5, 6, 0].filter { days.contains($0) }
+        return ordered.map { short[$0] }.joined(separator: ", ")
+    }
+
+    static func summaryLine(_ c: CompassReminder) -> String {
+        guard c.enabled, !c.times.isEmpty, !c.days.isEmpty else { return "Off" }
+        let timesStr = c.times.map(formatClock).joined(separator: ", ")
+        return "\(timesStr) · \(daysLabel(c.days))"
     }
 
     struct Planned: Equatable {
@@ -69,7 +133,9 @@ enum Reminders {
         now: Date,
         tz: String,
         prefs: Prefs = .default,
-        ratingNudge: String? = nil
+        ratingNudge: String? = nil,
+        lifePurpose: String? = nil,
+        values: [String] = []
     ) -> [Planned] {
         let today = LocalDate.of(now, tz: tz)
         let nowMin = LocalDate.minutesOfDay(now, tz: tz)
@@ -172,6 +238,62 @@ enum Reminders {
             ))
         }
 
+        // ── Compass: Life purpose reminders ───────────────────────────────
+        if prefs.purpose.enabled,
+           let purposeText = lifePurpose?.trimmed.nonEmpty,
+           !prefs.purpose.times.isEmpty,
+           !prefs.purpose.days.isEmpty {
+            let sortedTimes = Set(prefs.purpose.times).sorted()
+            for k in 0..<horizonDays {
+                let date = LocalDate.shift(today, by: k)
+                guard prefs.purpose.days.contains(LocalDate.weekday(date)) else { continue }
+                for mins in sortedTimes {
+                    if k == 0 && mins <= nowMin { continue }
+                    out.append(Planned(
+                        id: "\(prefix)purpose.\(date).\(mins)",
+                        date: date,
+                        minutes: mins,
+                        title: "Your life purpose",
+                        body: purposeText
+                    ))
+                }
+            }
+        }
+
+        // ── Compass: Values reminders ─────────────────────────────────────
+        let liveValues = values.compactMap { $0.trimmed.nonEmpty }
+        if prefs.values.enabled,
+           !liveValues.isEmpty,
+           !prefs.values.times.isEmpty,
+           !prefs.values.days.isEmpty {
+            let sortedTimes = Set(prefs.values.times).sorted()
+            for k in 0..<horizonDays {
+                let date = LocalDate.shift(today, by: k)
+                guard prefs.values.days.contains(LocalDate.weekday(date)) else { continue }
+                let dayIdx = LocalDate.dayIndex(date)
+                for (slot, mins) in sortedTimes.enumerated() {
+                    if k == 0 && mins <= nowMin { continue }
+                    let title: String
+                    let body: String
+                    if prefs.values.rotateValues || liveValues.count == 1 {
+                        let pick = abs(dayIdx * sortedTimes.count + slot) % liveValues.count
+                        title = "Your value · \(liveValues[pick])"
+                        body = "Pause for a moment — let this guide your next choice."
+                    } else {
+                        title = "Your values"
+                        body = liveValues.joined(separator: " · ")
+                    }
+                    out.append(Planned(
+                        id: "\(prefix)values.\(date).\(mins)",
+                        date: date,
+                        minutes: mins,
+                        title: title,
+                        body: body
+                    ))
+                }
+            }
+        }
+
         return out
     }
 
@@ -231,10 +353,7 @@ enum Reminders {
 
     private static func formatClock(_ raw: String) -> String {
         guard let mins = LocalDate.parseHHMM(raw) else { return raw }
-        let h24 = mins / 60, m = mins % 60
-        let period = h24 < 12 ? "AM" : "PM"
-        let h12 = h24 % 12 == 0 ? 12 : h24 % 12
-        return m == 0 ? "\(h12) \(period)" : String(format: "%d:%02d %@", h12, m, period)
+        return formatClock(mins)
     }
 
     /// Break habits get a pre-emptive guard at the moment of risk; build habits
@@ -268,6 +387,30 @@ enum Reminders {
             .min { $0.1 < $1.1 }
     }
 
+    /// Convenience helper that reads current SwiftData state and replans notifications.
+    @MainActor
+    static func reschedule(ctx: ModelContext, now: Date = Date()) async {
+        let profile = (try? ctx.fetch(FetchDescriptor<Profile>()))?.first
+        let habits = (try? ctx.fetch(FetchDescriptor<Habit>())) ?? []
+        let checkIns = (try? ctx.fetch(FetchDescriptor<CheckIn>())) ?? []
+        let values = Compass.activeValues((try? ctx.fetch(FetchDescriptor<LifeValue>())) ?? []).map(\.text)
+        let tz = profile?.timezone ?? TimeZone.current.identifier
+        let enabled = profile?.remindersEnabled ?? true
+        let prefs = Prefs(profile)
+        let ratingNudge = Compass.plannedNudge(profile: profile, ctx: ctx, tz: tz)
+        await reschedule(
+            habits: habits,
+            checkIns: checkIns,
+            tz: tz,
+            enabled: enabled,
+            prefs: prefs,
+            ratingNudge: ratingNudge,
+            lifePurpose: profile?.lifePurpose,
+            values: values,
+            now: now
+        )
+    }
+
     /// Replace every pending One Percent notification with a fresh plan.
     static func reschedule(
         habits: [Habit],
@@ -276,6 +419,8 @@ enum Reminders {
         enabled: Bool = true,
         prefs: Prefs = .default,
         ratingNudge: String? = nil,
+        lifePurpose: String? = nil,
+        values: [String] = [],
         now: Date = Date()
     ) async {
         let center = UNUserNotificationCenter.current()
@@ -284,7 +429,21 @@ enum Reminders {
         // same ones would send every nudge twice.
         let planned: [Planned] = []
         #else
-        let planned = enabled ? plan(habits: habits, checkIns: checkIns, now: now, tz: tz, prefs: prefs, ratingNudge: ratingNudge) : []
+        let raw = enabled
+            ? plan(
+                habits: habits,
+                checkIns: checkIns,
+                now: now,
+                tz: tz,
+                prefs: prefs,
+                ratingNudge: ratingNudge,
+                lifePurpose: lifePurpose,
+                values: values
+            )
+            : []
+        // Sort chronologically and respect iOS's 64-pending-notification limit so
+        // the soonest reminders across habits, digest, and Compass always land.
+        let planned = Array(raw.sorted { ($0.date, $0.minutes, $0.id) < ($1.date, $1.minutes, $1.id) }.prefix(maxPending))
         #endif
         let settings = await center.notificationSettings()
         if settings.authorizationStatus == .notDetermined && !planned.isEmpty {
@@ -305,7 +464,8 @@ enum Reminders {
             content.title = p.title
             content.body = p.body
             content.sound = .default
-            content.userInfo = ["tab": p.id.hasPrefix("\(prefix)rating.") ? "compass" : "today"]
+            let isCompass = p.id.hasPrefix("\(prefix)rating.") || p.id.hasPrefix("\(prefix)purpose.") || p.id.hasPrefix("\(prefix)values.")
+            content.userInfo = ["tab": isCompass ? "compass" : "today"]
             let req = UNNotificationRequest(identifier: p.id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: false))
             try? await center.add(req)
         }

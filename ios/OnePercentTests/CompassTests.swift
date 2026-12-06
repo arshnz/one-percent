@@ -194,4 +194,82 @@ import Testing
         try Compass.rate("mind", score: 4, profile: profile, tz: tz, ctx: ctx)
         #expect(Compass.aiLines(ctx) == ["Their values: Family.", "How they rate life right now: Mind 4/5."])
     }
+
+    // MARK: Purpose & Values Reminders
+
+    @Test func purposeAndValuesRemindersPlanIndependentlyWithMultipleTimesAndRotation() throws {
+        // 2026-11-16 is a Monday; pick 10:00 AM Pacific/Auckland.
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: tz)!
+        let mondayMorning = cal.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 10, minute: 0))!
+
+        // Off by default: neither purpose nor values schedule anything.
+        let defaultPlan = Reminders.plan(
+            habits: [], checkIns: [], now: mondayMorning, tz: tz,
+            prefs: Reminders.Prefs(profile),
+            lifePurpose: "Show up with calm clarity.",
+            values: ["Family", "Craft", "Health"]
+        )
+        #expect(!defaultPlan.contains { $0.id.hasPrefix("op.purpose.") || $0.id.hasPrefix("op.values.") })
+
+        // Enable Purpose on weekdays at 09:00 and 14:30.
+        // Monday 09:00 is already past (now is 10:00), so Mon gets 14:30 only (1),
+        // Tue–Fri get 2 each (8), Sat–Sun skipped (0) → 9 total over 7 days.
+        profile.purposeReminderEnabled = true
+        profile.purposeReminderTimes = #"["09:00","14:30"]"#
+        profile.purposeReminderDays = "[1,2,3,4,5]"
+        profile.valuesReminderEnabled = false
+
+        let purposeOnly = Reminders.plan(
+            habits: [], checkIns: [], now: mondayMorning, tz: tz,
+            prefs: Reminders.Prefs(profile),
+            lifePurpose: "Show up with calm clarity.",
+            values: ["Family", "Craft", "Health"]
+        )
+        let purposeItems = purposeOnly.filter { $0.id.hasPrefix("op.purpose.") }
+        #expect(purposeItems.count == 9)
+        #expect(purposeItems.allSatisfy { $0.title == "Your life purpose" && $0.body == "Show up with calm clarity." })
+        #expect(!purposeOnly.contains { $0.id.hasPrefix("op.values.") })
+
+        // Blank purpose never schedules empty notifications.
+        let blankPurpose = Reminders.plan(
+            habits: [], checkIns: [], now: mondayMorning, tz: tz,
+            prefs: Reminders.Prefs(profile),
+            lifePurpose: "   ",
+            values: []
+        )
+        #expect(!blankPurpose.contains { $0.id.hasPrefix("op.purpose.") })
+
+        // Enable Values daily at 12:00 in rotate mode: 7 notifications cycling across 3 values.
+        profile.purposeReminderEnabled = false
+        profile.valuesReminderEnabled = true
+        profile.valuesReminderTimes = #"["12:00"]"#
+        profile.valuesReminderDays = "[0,1,2,3,4,5,6]"
+        profile.valuesReminderMode = "rotate"
+
+        let valuesRotate = Reminders.plan(
+            habits: [], checkIns: [], now: mondayMorning, tz: tz,
+            prefs: Reminders.Prefs(profile),
+            lifePurpose: nil,
+            values: ["Family", "Craft", "Health"]
+        ).filter { $0.id.hasPrefix("op.values.") }
+        #expect(valuesRotate.count == 7)
+        let rotatedTitles = Set(valuesRotate.map(\.title))
+        #expect(rotatedTitles == ["Your value · Family", "Your value · Craft", "Your value · Health"])
+
+        // Switch Values to "all" mode.
+        profile.valuesReminderMode = "all"
+        let valuesAll = Reminders.plan(
+            habits: [], checkIns: [], now: mondayMorning, tz: tz,
+            prefs: Reminders.Prefs(profile),
+            lifePurpose: nil,
+            values: ["Family", "Craft", "Health"]
+        ).filter { $0.id.hasPrefix("op.values.") }
+        #expect(valuesAll.count == 7)
+        #expect(valuesAll.allSatisfy { $0.title == "Your values" && $0.body == "Family · Craft · Health" })
+
+        // Summary labels stay readable for UI pills and Settings.
+        let prefs = Reminders.Prefs(profile)
+        #expect(Reminders.summaryLine(prefs.values) == "12 PM · Daily")
+    }
 }
