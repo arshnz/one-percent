@@ -41,6 +41,8 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
 
         var id: String { uid }
         var done: Bool { status == "target" || status == "failsafe" }
+        var skipped: Bool { status == "miss" }
+        var settled: Bool { done || skipped }
 
         init(
             uid: String, title: String, action: String, cueLabel: String? = nil, accent: UInt32,
@@ -193,7 +195,12 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
             return (base.filter(\.done).count, base.count)
         }
 
-        var nextOpen: Row? { rows.first { !$0.done } }
+        var allCast: Bool {
+            let p = progress
+            return p.total > 0 && p.done >= p.total
+        }
+
+        var nextOpen: Row? { rows.first { !$0.settled } }
     }
 
     /// What `now` looks like. On the day it was written, exactly that. On a
@@ -203,9 +210,9 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         let tz = TimeZone(identifier: timezone) ?? .current
         let today = Self.iso(now, tz: tz)
         if today == date {
-            let visible = rows.filter { !$0.offToday || $0.done }
-            let shown = visible.filter { !$0.done } + visible.filter(\.done)
-            let left = shown.filter { !$0.optionalToday && !$0.offToday && !$0.done }.count
+            let visible = rows.filter { !$0.offToday || $0.settled }
+            let shown = visible.filter { !$0.settled } + visible.filter(\.done) + visible.filter(\.skipped)
+            let left = shown.filter { !$0.optionalToday && !$0.offToday && !$0.settled }.count
             return Day(rows: shown, votesLeft: left)
         }
         var cal = Calendar(identifier: .gregorian)

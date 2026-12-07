@@ -76,14 +76,17 @@ struct LaunchpadView: View {
 
         let ordered = TodayState.sorted(payload)
         let isDone: (HabitToday) -> Bool = { $0.todayLog.map { $0.status != "miss" } ?? false }
-        let openAnchors = ordered.filter { TodayState.pinned($0, weekday: payload.weekday) && !isDone($0) }
-        let openRest = ordered.filter { !TodayState.pinned($0, weekday: payload.weekday) && TodayState.tier($0, weekday: payload.weekday) < 2 && !isDone($0) }
+        let isSkipped: (HabitToday) -> Bool = { $0.todayLog?.status == "miss" }
+        let openAnchors = ordered.filter { TodayState.pinned($0, weekday: payload.weekday) && !isDone($0) && !isSkipped($0) }
+        let openRest = ordered.filter { !TodayState.pinned($0, weekday: payload.weekday) && TodayState.tier($0, weekday: payload.weekday) < 2 && !isDone($0) && !isSkipped($0) }
         let doneItems = ordered.filter { isDone($0) }
             .sorted { ($0.todayLog?.createdAt ?? .distantFuture) < ($1.todayLog?.createdAt ?? .distantFuture) }
-        let offItems = ordered.filter { TodayState.tier($0, weekday: payload.weekday) == 2 && !isDone($0) }
+        let offItems = ordered.filter { isSkipped($0) }
+            + ordered.filter { TodayState.tier($0, weekday: payload.weekday) == 2 && !isDone($0) && !isSkipped($0) }
         let hasRequired = ordered.contains { TodayState.tier($0, weekday: payload.weekday) == 0 }
         let allVotesCast = !isFuture && hasRequired && TodayState.remaining(payload) == 0 && openRest.isEmpty
-        let isPureRestDay = !isFuture && !live.isEmpty && !payload.habits.isEmpty && !hasRequired && openRest.isEmpty && doneItems.isEmpty
+        let allSettledWithSkip = !isFuture && hasRequired && !allVotesCast && openAnchors.isEmpty && openRest.isEmpty
+        let isPureRestDay = !isFuture && !live.isEmpty && !payload.habits.isEmpty && !hasRequired && openRest.isEmpty && doneItems.isEmpty && !ordered.contains(where: isSkipped)
         let hasOpenHoldable = !isFuture && (openAnchors + openRest).contains { item in
             let h = item.habit
             let taper = h.kind == "break" && h.breakMode == "taper"
@@ -143,6 +146,8 @@ struct LaunchpadView: View {
                             .card()
                     } else if allVotesCast {
                         allDoneCard(isToday ? "All votes cast today" : "All votes cast")
+                    } else if allSettledWithSkip {
+                        settledWithSkipCard(isToday: isToday)
                     } else if isPureRestDay {
                         Text("Rest day — nothing owed \(isToday ? "today" : "on this day").")
                             .font(.ui(14)).foregroundStyle(Theme.muted)
@@ -170,7 +175,7 @@ struct LaunchpadView: View {
                     }
 
                     if hasOpenHoldable {
-                        Text("Press and hold a card to vote · tap for details")
+                        Text("Hold to vote · swipe left for not today · tap for details")
                             .font(.ui(11.5)).foregroundStyle(Theme.faint)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.top, 2)
@@ -366,7 +371,8 @@ struct LaunchpadView: View {
     }
 
     private func header(_ p: TodayPayload, isFuture: Bool, canAdd: Bool, activeSprint: Sprint?, viewDate: String, onAdd: @escaping () -> Void) -> some View {
-        let left = TodayState.remaining(p)
+        let openDue = p.habits.filter { TodayState.tier($0, weekday: p.weekday) == 0 && $0.todayLog == nil }.count
+        let missedDue = p.habits.filter { TodayState.tier($0, weekday: p.weekday) == 0 && $0.todayLog?.status == "miss" }.count
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(dayTitle(p.date))
@@ -378,9 +384,19 @@ struct LaunchpadView: View {
                         .foregroundStyle(Theme.muted)
                     if !p.habits.isEmpty && !isFuture {
                         Text("·").foregroundStyle(Theme.faint)
-                        Text(left == 0 ? "All votes cast" : "\(left) \(left == 1 ? "vote" : "votes") left")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(left == 0 ? Theme.green : Theme.accent)
+                        if openDue > 0 {
+                            Text("\(openDue) \(openDue == 1 ? "vote" : "votes") left")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Theme.accent)
+                        } else if missedDue == 0 {
+                            Text("All votes cast")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Theme.green)
+                        } else {
+                            Text(dayOffset == 0 ? "Wrapped for today" : "Day wrapped")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Theme.muted)
+                        }
                     }
                 }
                 .font(.ui(13.5))
@@ -447,6 +463,28 @@ struct LaunchpadView: View {
         .padding(.horizontal, 4)
         .padding(.top, 10)
         .padding(.bottom, 2)
+    }
+
+    private func settledWithSkipCard(isToday: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "sunrise.fill")
+                .font(.ui(18))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 36, height: 36)
+                .background(Theme.accentSoft, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isToday ? "Wrapped for today" : "Day wrapped")
+                    .font(.serif(17)).fontWeight(.semibold)
+                    .foregroundStyle(Theme.ink)
+                Text("Never miss twice — tomorrow’s a fresh vote.")
+                    .font(.ui(12.5))
+                    .foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(0.04), radius: 8, y: 3)
     }
 
     private func allDoneCard(_ title: String) -> some View {

@@ -129,11 +129,15 @@ struct TodayWidgetView: View {
                         Text("Nothing due")
                             .font(.system(size: compact ? 10.5 : 11, weight: .medium))
                             .foregroundStyle(Palette.muted)
-                    } else if day.votesLeft == 0 {
+                    } else if day.allCast {
                         Label("All votes cast", systemImage: "checkmark")
                             .font(.system(size: compact ? 10.5 : 11, weight: .semibold))
                             .foregroundStyle(Palette.green)
                             .widgetAccentable()
+                    } else if day.votesLeft == 0 {
+                        Text("\(progress.done)/\(progress.total) cast")
+                            .font(.system(size: compact ? 10.5 : 11, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
                     } else {
                         let leftText = "\(day.votesLeft) left"
                         Text(overflowCount > 0 ? "\(leftText) · +\(overflowCount) more" : leftText)
@@ -146,7 +150,7 @@ struct TodayWidgetView: View {
                 .padding(.bottom, compact ? 3 : 6)
 
                 if progress.total > 0 {
-                    progressBar(done: progress.done, total: progress.total, complete: day.votesLeft == 0)
+                    progressBar(done: progress.done, total: progress.total, complete: day.allCast)
                         .padding(.bottom, family == .systemLarge ? 10 : (compact ? 5 : 8))
                 }
 
@@ -196,7 +200,7 @@ struct TodayWidgetView: View {
                     }
                     Text(r.title)
                         .font(.system(size: compact ? 13 : 15, weight: .medium, design: .serif))
-                        .foregroundStyle(r.done ? Palette.muted : Palette.ink)
+                        .foregroundStyle(r.settled ? Palette.muted : Palette.ink)
                         .strikethrough(r.done, color: Palette.faint)
                         .lineLimit(1)
                 }
@@ -263,7 +267,7 @@ struct TodayWidgetView: View {
                     eyebrow("Today")
                     Spacer(minLength: 4)
                     if progress.total > 0 {
-                        if day.votesLeft == 0 {
+                        if day.allCast {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 13))
                                 .foregroundStyle(Palette.green)
@@ -272,7 +276,7 @@ struct TodayWidgetView: View {
                             Text("\(progress.done)/\(progress.total)")
                                 .font(.system(.caption2, weight: .semibold))
                                 .monospacedDigit()
-                                .foregroundStyle(Palette.accent)
+                                .foregroundStyle(day.votesLeft == 0 ? Palette.muted : Palette.accent)
                                 .widgetAccentable()
                         }
                     }
@@ -280,7 +284,7 @@ struct TodayWidgetView: View {
                 .padding(.bottom, 6)
 
                 if progress.total > 0 {
-                    progressBar(done: progress.done, total: progress.total, complete: day.votesLeft == 0)
+                    progressBar(done: progress.done, total: progress.total, complete: day.allCast)
                         .padding(.bottom, 10)
                 }
 
@@ -315,7 +319,7 @@ struct TodayWidgetView: View {
                         }
                     }
                     Spacer(minLength: 6)
-                    let openCount = day.rows.filter { !$0.done }.count
+                    let openCount = day.rows.filter { !$0.settled }.count
                     if next.isTaper {
                         HStack {
                             Text("Open to log")
@@ -350,12 +354,12 @@ struct TodayWidgetView: View {
                     }
                 } else {
                     Spacer(minLength: 0)
-                    Text("All votes cast")
+                    Text(day.allCast ? "All votes cast" : "Wrapped for today")
                         .font(.system(size: 17, weight: .medium, design: .serif))
                         .foregroundStyle(Palette.ink)
                     Text("\(progress.done) \(progress.done == 1 ? "vote" : "votes") today")
                         .font(.system(.caption))
-                        .foregroundStyle(Palette.green)
+                        .foregroundStyle(day.allCast ? Palette.green : Palette.muted)
                         .widgetAccentable()
                     Spacer(minLength: 0)
                 }
@@ -380,7 +384,7 @@ struct TodayWidgetView: View {
                 if p.total == 0 {
                     Image(systemName: "moon.zzz")
                         .font(.system(size: 16))
-                } else if day.votesLeft == 0 {
+                } else if day.allCast {
                     Image(systemName: "checkmark")
                         .font(.system(size: 17, weight: .bold))
                 } else {
@@ -440,7 +444,7 @@ struct TodayWidgetView: View {
                             .lineLimit(1)
                     }
                 } else {
-                    Label("All votes cast", systemImage: "checkmark.circle.fill")
+                    Label(day.allCast ? "All votes cast" : "Wrapped for today", systemImage: day.allCast ? "checkmark.circle.fill" : "sunrise.fill")
                         .font(.system(.subheadline, weight: .semibold))
                         .lineLimit(1)
                     Text("\(p.done) \(p.done == 1 ? "vote" : "votes") banked today")
@@ -464,8 +468,10 @@ struct TodayWidgetView: View {
             let day = snap.day(at: entry.date)
             if day.rows.isEmpty {
                 Label("Rest day", systemImage: "moon.zzz")
-            } else if day.votesLeft == 0 {
+            } else if day.allCast {
                 Label("All votes cast", systemImage: "checkmark.circle.fill")
+            } else if day.votesLeft == 0 {
+                Label("Wrapped for today", systemImage: "sunrise.fill")
             } else if let next = day.nextOpen {
                 let time = next.cueLabel.map { "\($0) · " } ?? ""
                 Label("\(time)\(next.title)", systemImage: "circle")
@@ -509,6 +515,7 @@ struct TodayWidgetView: View {
 
     private func subtitle(for r: WidgetSnapshot.Row) -> String? {
         if r.status == "failsafe" { return "Fail-safe · still counts" }
+        if r.skipped { return "Not today" }
         var parts: [String] = []
         if let cue = r.cueLabel, !cue.isEmpty { parts.append(cue) }
         if r.action != r.title, !r.action.isEmpty { parts.append(r.action) }

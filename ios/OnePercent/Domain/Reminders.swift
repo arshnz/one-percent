@@ -146,12 +146,13 @@ enum Reminders {
             guard let minutes = LocalDate.parseHHMM(h.reminderTime) else { continue }
             let sched = Schedule(h)
             let hits = Set((h.logs ?? []).filter(\.isSuccess).map(\.date))
+            let logged = Set((h.logs ?? []).map(\.date))
             let bounds = ScheduleBounds(h, tz: tz)
 
             for k in 0..<horizonDays {
                 let date = LocalDate.shift(today, by: k)
                 if k == 0 && minutes <= nowMin { continue }
-                if hits.contains(date) { continue }
+                if logged.contains(date) { continue }
                 let weekday = LocalDate.weekday(date)
                 switch sched {
                 case .days(let days):
@@ -197,7 +198,7 @@ enum Reminders {
                 let date = LocalDate.shift(today, by: k)
                 if k == 0 && prefs.digestMinutes <= nowMin { continue }
                 let due = live.filter { h in
-                    if hitsFor(h).contains(date) { return false }
+                    if loggedFor(h).contains(date) { return false }
                     switch Schedule(h) {
                     case .days(let days):
                         return days.contains(LocalDate.weekday(date))
@@ -299,6 +300,10 @@ enum Reminders {
 
     private static func hitsFor(_ h: Habit) -> Set<String> {
         Set((h.logs ?? []).filter(\.isSuccess).map(\.date))
+    }
+
+    private static func loggedFor(_ h: Habit) -> Set<String> {
+        Set((h.logs ?? []).map(\.date))
     }
 
     /// One habit's implementation intention, as a sentence.

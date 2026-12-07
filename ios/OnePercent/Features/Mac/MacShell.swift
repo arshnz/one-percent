@@ -461,8 +461,10 @@ struct MacTodayView: View {
     private func navSubtitle(payload: TodayPayload, isFuture: Bool, left: Int) -> String {
         let base = DateText.long(payload.date)
         guard !payload.habits.isEmpty && !isFuture else { return base }
+        let openDue = payload.habits.filter { TodayState.tier($0, weekday: payload.weekday) == 0 && $0.todayLog == nil }.count
+        if openDue > 0 { return base + " · \(openDue) \(openDue == 1 ? "vote" : "votes") left" }
         if left == 0 { return base + " · All votes cast" }
-        return base + " · \(left) \(left == 1 ? "vote" : "votes") left"
+        return base + (dayOffset == 0 ? " · Wrapped for today" : " · Day wrapped")
     }
 
     private func dayTitle(_ date: String) -> String {
@@ -511,11 +513,13 @@ struct MacTodayView: View {
 
     private func list(_ items: [HabitToday], _ p: TodayPayload, _ current: HabitToday?) -> some View {
         let isDone: (HabitToday) -> Bool = { $0.todayLog.map { $0.status != "miss" } ?? false }
-        let openAnchors = items.filter { TodayState.pinned($0, weekday: p.weekday) && !isDone($0) }
-        let openDue = items.filter { !TodayState.pinned($0, weekday: p.weekday) && TodayState.tier($0, weekday: p.weekday) < 2 && !isDone($0) }
+        let isSkipped: (HabitToday) -> Bool = { $0.todayLog?.status == "miss" }
+        let openAnchors = items.filter { TodayState.pinned($0, weekday: p.weekday) && !isDone($0) && !isSkipped($0) }
+        let openDue = items.filter { !TodayState.pinned($0, weekday: p.weekday) && TodayState.tier($0, weekday: p.weekday) < 2 && !isDone($0) && !isSkipped($0) }
         let doneItems = items.filter { isDone($0) }
             .sorted { ($0.todayLog?.createdAt ?? .distantFuture) < ($1.todayLog?.createdAt ?? .distantFuture) }
-        let off = items.filter { TodayState.tier($0, weekday: p.weekday) == 2 && !isDone($0) }
+        let off = items.filter { isSkipped($0) }
+            + items.filter { TodayState.tier($0, weekday: p.weekday) == 2 && !isDone($0) && !isSkipped($0) }
 
         return List(selection: Binding(get: { current?.habit.uid }, set: { selected = $0 })) {
             if !openAnchors.isEmpty {
@@ -571,10 +575,58 @@ struct MacTodayView: View {
         }
         .padding(.vertical, 4)
         .tag(h.uid)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if dayOffset <= 0 {
+                if log == nil {
+                    Button {
+                        markNotToday(h, date: p.date)
+                    } label: {
+                        Label(dayOffset == 0 ? "Not today" : "Not this day", systemImage: "xmark.circle")
+                    }
+                    .tint(Theme.red)
+                } else if log?.status == "miss" {
+                    Button {
+                        clearDay(h, date: p.date)
+                    } label: {
+                        Label("Undo", systemImage: "arrow.uturn.backward")
+                    }
+                    .tint(Theme.accent)
+                }
+            }
+        }
         .contextMenu {
+            if dayOffset <= 0 {
+                if log == nil {
+                    Button(dayOffset == 0 ? "Not Today" : "Not This Day", systemImage: "xmark.circle") {
+                        markNotToday(h, date: p.date)
+                    }
+                    Divider()
+                } else if log?.status == "miss" {
+                    Button("Undo Not Today", systemImage: "arrow.uturn.backward") {
+                        clearDay(h, date: p.date)
+                    }
+                    Divider()
+                }
+            }
             Button("Open Habit Page", systemImage: "arrow.right.circle") { onSelectHabit(h.uid) }
             MacHabitMenu(habit: h, onInduct: { inducting = h }, onArchive: { archiving = h })
         }
+    }
+
+    private func markNotToday(_ h: Habit, date: String) {
+        do {
+            try DailyLoop.vote(h, status: "miss", today: date, ctx: ctx)
+            now = Date()
+            toasts.show(dayOffset == 0 ? "Marked not today." : "Marked not this day.", icon: "xmark.circle")
+        } catch { toasts.error(error.localizedDescription) }
+    }
+
+    private func clearDay(_ h: Habit, date: String) {
+        do {
+            try DailyLoop.clear(h, date: date, today: date, ctx: ctx)
+            now = Date()
+            toasts.show("Undone.")
+        } catch { toasts.error(error.localizedDescription) }
     }
 
     private func subtitle(_ item: HabitToday) -> String {

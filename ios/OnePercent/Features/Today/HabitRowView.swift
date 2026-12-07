@@ -55,11 +55,18 @@ struct HabitRowView: View {
     /// The beat between the fill completing and the card moving to Done:
     /// the fill flashes and the ring pops into a check.
     @State private var landed = false
+    /// Horizontal swipe-left state for quick "Not today".
+    @State private var swipeOffset: CGFloat = 0
+    @State private var swipeRevealed = false
+    @State private var swipingHorizontally: Bool? = nil
+    @State private var swipeArmed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Long enough that a vote is never cast by accident, short enough to
     /// feel like a squeeze rather than a wait.
     private static let holdSeconds = 1.0
+    private static let revealWidth: CGFloat = 104
+    private static let fullSwipeThreshold: CGFloat = 136
     @AppStorage("never-miss-twice-dismissed") private var bannerDismissals = "{}"
 
     private var h: Habit { item.habit }
@@ -87,12 +94,38 @@ struct HabitRowView: View {
     /// The plain "go do it" card: hold anywhere to cast the vote. Yes/no,
     /// taper, done and missed cards keep their buttons and the quick menu.
     private var holdable: Bool { !readOnly && !done && !relapsedToday && !taper && !yesNo }
+    /// Any open, unlogged habit can be swiped left to mark "Not today".
+    private var swipeable: Bool { !readOnly && !done && !relapsedToday }
 
     private var isGrayedOut: Bool { wp.map { $0.remaining == 0 && !done } ?? (!isRequiredToday && !done) }
     private var bannerDismissed: Bool { JSONText.decode([String: String].self, bannerDismissals, default: [:])[h.uid] == today }
     private var danger: Bool { !readOnly && isRequiredToday && !done && item.wasPreviousMissed && !bannerDismissed }
 
     var body: some View {
+        ZStack(alignment: .trailing) {
+            if swipeable && swipeOffset < -1 {
+                swipeNotTodayTray
+            }
+            cardContent
+                .offset(x: swipeOffset)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(0.04), radius: 10, y: 4)
+        .simultaneousGesture(swipeNotTodayGesture)
+        .onDisappear {
+            cancelHold()
+        }
+        .modifier(QuickMenu(enabled: !holdable && !readOnly) { contextMenuItems })
+        .sensoryFeedback(.success, trigger: voteTick)
+        .sheet(item: $sheet) { sheetView($0).macSheet(width: 520, height: 620) }
+        .confirmationDialog("Pause this habit?", isPresented: $confirmPause, titleVisibility: .visible) {
+            Button("Pause") { pause() }
+        } message: {
+            Text("It’ll drop off your Today list and stop reminding you until you resume it — your history stays put.")
+        }
+    }
+
+    private var cardContent: some View {
         HStack(spacing: 10) {
             // Left + center body: tap opens the full detail sheet.
             VStack(alignment: .leading, spacing: 4) {
@@ -164,6 +197,9 @@ struct HabitRowView: View {
                     if !readOnly && !done && !relapsedToday && !taper {
                         Button(breaking ? "Log 2-minute resist" : "Log fail-safe") { complete(failSafe: true) }
                     }
+                    if swipeable {
+                        Button(isActualToday ? "Not today" : "Not this day") { triggerQuickNotToday() }
+                    }
                     Button(h.isAnchor ? "Unpin anchor" : "Make anchor") { toggleAnchor() }
                     if let onEdit { Button("Edit habit") { onEdit(h) } }
                 }
@@ -220,23 +256,26 @@ struct HabitRowView: View {
             }
             .clipShape(shape)
         }
-        .shadow(color: .black.opacity(0.04), radius: 10, y: 4)
         .overlay {
             if h.isAnchor && !done && !isGrayedOut {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Theme.accent.opacity(0.45), lineWidth: 1.25)
             }
         }
-        .opacity(done ? 0.72 : isGrayedOut ? 0.6 : 1)
+        .opacity(done || relapsedToday ? 0.72 : isGrayedOut ? 0.6 : 1)
         .scaleEffect(holding ? 0.985 : landed && !reduceMotion ? 1.015 : 1)
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: holding)
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture {
+            if swipeRevealed {
+                closeSwipe()
+                return
+            }
             guard Date() >= ignoreTapUntil else { return }
             onOpenDetail(h)
         }
         .onLongPressGesture(minimumDuration: Self.holdSeconds, maximumDistance: 24) {
-            guard holdable, !landed else { return }
+            guard holdable, !landed, !swipeRevealed, swipeOffset == 0 else { return }
             land()
         } onPressingChanged: { pressing in
             if pressing {
@@ -245,38 +284,19 @@ struct HabitRowView: View {
                 if Date().timeIntervalSince(start) > 0.3 { ignoreTapUntil = Date().addingTimeInterval(0.4) }
                 pressStart = nil
             }
-            guard holdable, !landed else { return }
+            guard holdable, !landed, !swipeRevealed, swipeOffset == 0 else { return }
             if pressing {
                 holdDelay?.cancel()
                 holdDelay = Task { @MainActor in
                     try? await Task.sleep(for: .seconds(0.15))
-                    guard !Task.isCancelled, !landed else { return }
+                    guard !Task.isCancelled, !landed, swipeOffset == 0 else { return }
                     holding = true
                     withAnimation(.linear(duration: max(0.2, Self.holdSeconds - 0.15))) { holdProgress = 1 }
                     buildUp = HoldHaptics.buildUp(over: max(0.2, Self.holdSeconds - 0.15))
                 }
             } else {
-                holdDelay?.cancel()
-                holdDelay = nil
-                holding = false
-                buildUp?.cancel()
-                buildUp = nil
-                withAnimation(.easeOut(duration: 0.2)) { holdProgress = 0 }
+                cancelHold()
             }
-        }
-        .onDisappear {
-            holdDelay?.cancel()
-            holdDelay = nil
-            buildUp?.cancel()
-            buildUp = nil
-        }
-        .modifier(QuickMenu(enabled: !holdable && !readOnly) { contextMenuItems })
-        .sensoryFeedback(.success, trigger: voteTick)
-        .sheet(item: $sheet) { sheetView($0).macSheet(width: 520, height: 620) }
-        .confirmationDialog("Pause this habit?", isPresented: $confirmPause, titleVisibility: .visible) {
-            Button("Pause") { pause() }
-        } message: {
-            Text("It’ll drop off your Today list and stop reminding you until you resume it — your history stays put.")
         }
     }
 
@@ -592,7 +612,7 @@ struct HabitRowView: View {
                     Label(breaking ? "Log 2-min Resist" : "Log Fail-Safe (2-min)", systemImage: "bolt.fill")
                 }
                 Button { logMiss() } label: {
-                    Label(breaking ? "Log Relapse" : "Log Miss", systemImage: "xmark.circle")
+                    Label(breaking ? "Log Relapse" : (isActualToday ? "Not Today" : "Not This Day"), systemImage: "xmark.circle")
                 }
             } else {
                 Button { sheet = .taper } label: {
@@ -680,6 +700,131 @@ struct HabitRowView: View {
                     }
                 },
                 onClose: { sheet = nil }
+            )
+        }
+    }
+
+    // MARK: Swipe-left "Not today"
+
+    private var swipeNotTodayTray: some View {
+        let armed = swipeArmed
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            Button {
+                triggerQuickNotToday()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.ui(18, weight: .semibold))
+                    Text(isActualToday ? "Not today" : "Not this day")
+                        .font(.ui(11.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(armed ? Theme.onStatus : Theme.red)
+                .frame(width: Self.revealWidth)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isActualToday ? "Mark not today" : "Mark not this day")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(armed ? Theme.red : Theme.redSoft)
+        .animation(.easeOut(duration: 0.14), value: armed)
+    }
+
+    private var swipeNotTodayGesture: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .local)
+            .onChanged { value in
+                guard swipeable else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if swipingHorizontally == nil {
+                    if abs(dx) > abs(dy) * 1.35 && (dx < 0 || swipeRevealed) {
+                        swipingHorizontally = true
+                    } else if abs(dy) > 10 || abs(dx) > 10 {
+                        swipingHorizontally = false
+                    }
+                }
+                guard swipingHorizontally == true else { return }
+                cancelHold()
+                ignoreTapUntil = Date().addingTimeInterval(0.35)
+                let base: CGFloat = swipeRevealed ? -Self.revealWidth : 0
+                let raw = base + dx
+                let next: CGFloat
+                if raw >= 0 {
+                    next = 0
+                } else if raw >= -Self.fullSwipeThreshold {
+                    next = raw
+                } else {
+                    next = -Self.fullSwipeThreshold + (raw + Self.fullSwipeThreshold) * 0.35
+                }
+                let crossed = next <= -Self.fullSwipeThreshold
+                if crossed != swipeArmed {
+                    swipeArmed = crossed
+                    #if canImport(UIKit)
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    #endif
+                }
+                swipeOffset = next
+            }
+            .onEnded { value in
+                let wasHorizontal = swipingHorizontally == true
+                swipingHorizontally = nil
+                guard swipeable, wasHorizontal else {
+                    swipeArmed = false
+                    return
+                }
+                let fastFlick = value.predictedEndTranslation.width <= -180 && swipeOffset <= -55
+                if swipeOffset <= -Self.fullSwipeThreshold || fastFlick {
+                    triggerQuickNotToday()
+                } else if swipeOffset <= -48 {
+                    swipeArmed = false
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                        swipeOffset = -Self.revealWidth
+                        swipeRevealed = true
+                    }
+                } else {
+                    closeSwipe()
+                }
+            }
+    }
+
+    private func cancelHold() {
+        holdDelay?.cancel()
+        holdDelay = nil
+        holding = false
+        buildUp?.cancel()
+        buildUp = nil
+        if holdProgress != 0 {
+            withAnimation(.easeOut(duration: 0.16)) { holdProgress = 0 }
+        }
+    }
+
+    private func closeSwipe() {
+        swipeArmed = false
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            swipeOffset = 0
+            swipeRevealed = false
+        }
+    }
+
+    private func triggerQuickNotToday() {
+        swipeArmed = false
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            swipeOffset = 0
+            swipeRevealed = false
+            _ = write({ try DailyLoop.vote(h, status: "miss", today: today, ctx: ctx) })
+        }
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        if breaking {
+            toasts.show("Marked not today — tomorrow’s a fresh vote.", icon: "sunrise")
+        } else {
+            toasts.show(
+                isActualToday ? "Marked not today. Open “Not today” below to undo." : "Marked not this day.",
+                icon: "xmark.circle"
             )
         }
     }

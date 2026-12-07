@@ -190,12 +190,32 @@ import Testing
             timezone: tz,
             rows: [
                 .init(uid: "a", title: "Done 1", action: "10m", accent: 0x6B8F71, isAnchor: true, status: "target", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
+                .init(uid: "m", title: "Skipped 1", action: "10m", accent: 0x9B7EA4, isAnchor: false, status: "miss", days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
                 .init(uid: "b", title: "Open 1", action: "10m", accent: 0x5B7F95, isAnchor: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
                 .init(uid: "c", title: "Open 2", action: "10m", accent: 0xC2855A, isAnchor: false, status: nil, days: [0, 1, 2, 3, 4, 5, 6], optionalToday: false, offToday: false),
             ]
         )
         let day = snap.day(at: now)
-        #expect(day.rows.map(\.uid) == ["b", "c", "a"])
+        #expect(day.rows.map(\.uid) == ["b", "c", "a", "m"])
+        #expect(day.votesLeft == 2)
+        #expect(!day.allCast)
+    }
+
+    @Test func notTodaySuppressesLaterReminderForThatDay() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: tz)!
+        let morning = cal.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 10, minute: 0))!
+        let today = LocalDate.of(morning, tz: tz)
+        let tomorrow = LocalDate.shift(today, by: 1)
+
+        let h = habit("Read", created: morning.addingTimeInterval(-86_400 * 3))
+        h.reminderEnabled = true
+        h.reminderTime = "21:00"
+        try DailyLoop.vote(h, status: "miss", today: today, now: morning, ctx: ctx)
+
+        let plan = Reminders.plan(habits: [h], checkIns: [], now: morning, tz: tz)
+        #expect(!plan.contains { $0.id == "op.\(h.uid).\(today)" })
+        #expect(plan.contains { $0.id == "op.\(h.uid).\(tomorrow)" })
     }
 
     @Test func sleepAggregationHandlesMidnightCrossingAndOverlaps() throws {
